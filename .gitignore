@@ -1,0 +1,21 @@
+node_modules/
+dist/
+coverage/
+src/generated/
+
+# secrets: copy .env.example to .env and .env.test; never commit them
+.env
+.env.test
+.env.local
+.env.*.local
+!.env.example
+
+# Neon CLI link file (written by neon init / neon checkout)
+.neon
+
+# local uploads (lib/storage.ts, until R2 in D01)
+storage/
+
+*.log
+.DS_Store
+Thumbs.db
