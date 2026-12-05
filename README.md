@@ -1,0 +1,79 @@
+# hms-api
+
+Backend of the HMS (Hospital Management Software): Express 5, TypeScript, Prisma 7 and PostgreSQL on Neon.
+It lives in the `hms/` workspace next to `hms-web/`; rules for AI agents are in [CLAUDE.md](CLAUDE.md), decisions in
+[docs/decisions.md](docs/decisions.md). No Docker.
+
+## What you need
+
+- Node.js 22.12 or newer (`.nvmrc` says 22) and pnpm (`corepack enable` or `npm i -g pnpm`)
+- Git
+- The Neon project with two branches, `dev` and `test`, and their connection strings (pooled + direct for each)
+
+### Windows
+
+1. Install [nvm-windows](https://github.com/coreybutler/nvm-windows), then `nvm install 22` and `nvm use 22`.
+2. pnpm: `corepack enable` in an **administrator** terminal, or `npm i -g pnpm` in a normal one.
+3. Install [Git for Windows](https://git-scm.com/download/win).
+
+### macOS
+
+1. `brew install nvm` (or the nvm install script), then `nvm install 22`.
+2. `corepack enable`
+3. Git comes with the Xcode command line tools: `xcode-select --install`.
+
+### Linux
+
+1. Install [nvm](https://github.com/nvm-sh/nvm), then `nvm install 22`.
+2. `corepack enable`
+3. Git from your package manager, e.g. `sudo apt install git`.
+
+## Set up (a fresh machine)
+
+```sh
+git clone https://github.com/farhan13000/hms_api.git hms-api
+cd hms-api
+pnpm install                  # also runs prisma generate
+cp .env.example .env          # Windows PowerShell: Copy-Item .env.example .env
+cp .env.example .env.test     # Windows PowerShell: Copy-Item .env.example .env.test
+```
+
+Fill in the URLs (never commit these files):
+
+| File        | `DB_BRANCH` | `DATABASE_URL`                      | `DIRECT_URL`                   |
+| ----------- | ----------- | ----------------------------------- | ------------------------------ |
+| `.env`      | `dev`       | dev branch, pooled (`-pooler` host) | dev branch, direct (no pooler) |
+| `.env.test` | `test`      | test branch, pooled                 | test branch, direct            |
+
+In `.env.test` also set `NODE_ENV=test` and `LOG_LEVEL=silent`.
+Neon console → your project → branch → **Connect** gives both strings (toggle "Connection pooling").
+Or with the Neon CLI: `neon connection-string dev --pooled` and `neon connection-string dev`.
+
+Then:
+
+```sh
+pnpm db:deploy      # apply migrations to the dev branch
+pnpm dev            # http://localhost:4000/api/v1/health → {"status":"ok","db":"ok",...}
+pnpm test           # resets the TEST branch, then runs the tests
+```
+
+## Scripts
+
+| Script                      | What it does                                                                           |
+| --------------------------- | -------------------------------------------------------------------------------------- |
+| `pnpm dev`                  | API on port 4000 with reload (uses `.env`)                                             |
+| `pnpm build` / `pnpm start` | build to `dist/` / run the build                                                       |
+| `pnpm lint`                 | ESLint, no warnings allowed                                                            |
+| `pnpm typecheck`            | TypeScript, strict                                                                     |
+| `pnpm test`                 | Vitest + Supertest on the Neon **test** branch (refuses any other branch)              |
+| `pnpm db:migrate`           | `prisma migrate dev`: create + apply a migration on dev. If it asks to reset dev: stop |
+| `pnpm db:deploy`            | apply pending migrations without creating new ones                                     |
+| `pnpm db:seed`              | demo seed (from A04)                                                                   |
+| `pnpm db:studio`            | Prisma Studio on the dev branch                                                        |
+| `pnpm format`               | Prettier                                                                               |
+
+## How tests stay off your real data
+
+`test/global-setup.ts` reads `.env.test` and calls `test/branch-guard.ts` first. It stops unless `DB_BRANCH=test`,
+both URLs point to the same Neon endpoint, and that endpoint is not the one in `.env`. Only then does it run
+`prisma migrate reset --force` on the test branch. If an AI agent runs the tests, Prisma asks for your consent first.
