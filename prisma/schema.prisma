@@ -1,0 +1,13 @@
+// Database schema. Connection settings live in prisma.config.ts (the CLI) and src/lib/prisma.ts (the app).
+// Table names carry the module prefix: model BillingInvoice { ... @@map("billing_invoices") }.
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}

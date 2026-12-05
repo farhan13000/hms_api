@@ -1,0 +1,31 @@
+import { z } from 'zod';
+
+// Every environment variable the API reads, checked once at startup.
+// A missing or wrong variable stops the process with a message that names it.
+const EnvSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: z.coerce.number().int().positive().default(4000),
+  CORS_ORIGIN: z.string().min(1, 'set the web app origin, e.g. http://localhost:5173'),
+  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+  DB_BRANCH: z.enum(['dev', 'test', 'main']),
+  DATABASE_URL: z.url('must be the Neon pooled connection string'),
+  DIRECT_URL: z.url('must be the Neon direct connection string'),
+});
+
+export type Env = z.infer<typeof EnvSchema>;
+
+export function parseEnv(source: NodeJS.ProcessEnv): Env {
+  const result = EnvSchema.safeParse(source);
+  if (!result.success) {
+    const lines = result.error.issues.map((i) => `  - ${i.path.join('.') || '(root)'}: ${i.message}`);
+    throw new Error(
+      `Invalid environment variables:\n${lines.join('\n')}\nCopy .env.example to .env and fill in the missing values.`,
+    );
+  }
+  return result.data;
+}
+
+export const env = parseEnv(process.env);
+
+/** Origins allowed by CORS (CORS_ORIGIN may list several, comma-separated). */
+export const corsOrigins = env.CORS_ORIGIN.split(',').map((o) => o.trim());
