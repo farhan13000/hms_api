@@ -1,29 +1,50 @@
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
-import express from 'express';
+import express, { Router } from 'express';
 import helmet from 'helmet';
 import { pinoHttp } from 'pino-http';
-import { corsOrigins } from './config/env.js';
+import swaggerUi from 'swagger-ui-express';
+import { corsOrigins, env } from './config/env.js';
 import { logger } from './lib/logger.js';
-import { prisma } from './lib/prisma.js';
+import { buildOpenApiDocument } from './lib/openapi.js';
+import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
+import { requestId } from './middleware/requestId.js';
+import { filesRouter } from './modules/files/routes.js';
+import { healthRouter } from './modules/health/routes.js';
 
 export const app = express();
 
 app.disable('x-powered-by');
+app.set('trust proxy', 'loopback'); // req.ip = the real client behind the Vite proxy (later: the host's proxy)
+app.use(requestId);
+app.use(pinoHttp({ logger, genReqId: (req) => (req as express.Request).requestId }));
 app.use(helmet());
-app.use(cors({ origin: corsOrigins, credentials: true }));
+app.use(
+  cors({ origin: corsOrigins, credentials: true, exposedHeaders: ['X-Request-Id', 'Idempotent-Replayed'] }),
+);
 app.use(express.json({ limit: '1mb' }));
 app.use(cookieParser());
-app.use(pinoHttp({ logger }));
 
-// Liveness + database check: runs SELECT 1 on Neon. 503 if the database cannot be reached.
-app.get('/api/v1/health', async (req, res) => {
-  const time = new Date().toISOString();
-  try {
-    await prisma.$queryRaw`SELECT 1`;
-    res.json({ status: 'ok', time, db: 'ok' });
-  } catch (err) {
-    req.log.error({ err }, 'health: database check failed');
-    res.status(503).json({ status: 'error', time, db: 'down' });
-  }
+// ---- /api/v1 ----------------------------------------------------------------------------------
+const api = Router();
+api.use(healthRouter);
+api.use(filesRouter);
+
+api.get('/openapi.json', (_req, res) => {
+  res.json(buildOpenApiDocument());
 });
+
+// Swagger UI for trying the API by hand: development and tests only, never in production.
+if (env.NODE_ENV !== 'production') {
+  api.use(
+    '/docs',
+    swaggerUi.serve,
+    swaggerUi.setup(undefined, { swaggerOptions: { url: '/api/v1/openapi.json' } }),
+  );
+}
+
+app.use('/api/v1', api);
+
+// ---- errors (always last) -----------------------------------------------------------------------
+app.use(notFoundHandler);
+app.use(errorHandler);
