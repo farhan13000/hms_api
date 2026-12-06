@@ -14,8 +14,14 @@ router.post('/payments', idempotency(), (req, res) => {
     .status(201)
     .json({ paymentNo: `RCP-${calls}`, amountPaise: (req.body as { amountPaise: number }).amountPaise });
 });
+// The slow handler tells the test when it has started (the key is claimed by then) and waits until the test
+// releases it, so "the first request is still running" holds however slow the network to Neon is.
+let slowStarted: () => void = () => {};
+let releaseSlow: () => void = () => {};
 router.post('/slow', idempotency(), async (_req, res) => {
-  await new Promise((r) => setTimeout(r, 1500));
+  const gate = new Promise<void>((r) => (releaseSlow = r));
+  slowStarted();
+  await gate;
   res.json({ ok: true });
 });
 router.post('/fails', idempotency(), () => {
@@ -90,13 +96,18 @@ describe('idempotency (Neon test branch)', () => {
 
   it('rejects a repeat while the first request is still running: 409 IDEMPOTENCY_KEY_IN_PROGRESS', async () => {
     const key = newId();
-    const slow = request(app).post('/slow').set('Idempotency-Key', key).send({});
-    const slowDone = slow.then((r) => r); // start it
-    await new Promise((r) => setTimeout(r, 700));
+    const started = new Promise<void>((r) => (slowStarted = r));
+    const slowDone = request(app)
+      .post('/slow')
+      .set('Idempotency-Key', key)
+      .send({})
+      .then((r) => r); // .then() sends the request now
+    await started;
     const repeat = await request(app).post('/slow').set('Idempotency-Key', key).send({});
 
     expect(repeat.status).toBe(409);
     expect(problemOf(repeat).code).toBe('IDEMPOTENCY_KEY_IN_PROGRESS');
+    releaseSlow();
     expect((await slowDone).status).toBe(200);
   });
 
