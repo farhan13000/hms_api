@@ -40,3 +40,26 @@ endpoint differs from the one in `.env`. dev and test were created without an ex
 - Prisma 7 refuses `migrate reset` when it detects an AI agent unless the user consents
   (`PRISMA_USER_CONSENT_FOR_DANGEROUS_AI_ACTION`). This is not set anywhere in the repo: the developer runs
   `pnpm test` directly, or gives consent per run when the agent runs it.
+
+## 2026-12-06 · A02 core libraries
+
+- **Errors**: RFC 7807 bodies with `type` = `urn:hms:problem:<code-in-kebab-case>`, plus `requestId`. Content type
+  `application/problem+json`. Unknown errors show their message and stack only outside production.
+- **Money rounding rule** (the one rule): round half away from zero to whole paise, done once, with BigInt maths
+  (`lib/money.ts` `percentage`). Rates may have at most 2 decimals (basis points).
+- **Amounts in words** use the Indian system (thousand, lakh, crore): "… Rupees and … Paise Only".
+- **Financial year** is decided by the IST calendar date (April to March), label `2026-27`.
+- **Numbering**: `SELECT … FOR UPDATE` on the series row inside the caller's transaction (gapless; a rollback gives
+  the number back). A new financial year copies prefix and padding from the previous year; a document type with no
+  series at all is a 409 `NUMBER_SERIES_NOT_CONFIGURED` (A04 sets the series up).
+- **Audit** rows are append-only: a trigger (`core_audit_logs_append_only`) rejects UPDATE and DELETE.
+- **Idempotency**: keys are per user (`anonymous` until A03); stored responses for status < 500 only; a repeat while
+  the first request runs is 409 `IDEMPOTENCY_KEY_IN_PROGRESS`; entries older than 24 h are ignored and purged.
+- **Platform tables** carry the `core_` prefix: `core_audit_logs`, `core_idempotency_keys`, `core_settings`,
+  `core_number_sequences`, `core_notify_messages`.
+- **OpenAPI 3.0.3** (not 3.1) with server URL `/api/v1` and paths relative to it, so orval's generated URLs fit
+  hms-web's axios `baseURL: '/api/v1'`. Swagger UI (`swagger-ui-express`, approved by the developer) only outside
+  production. Its dependency `@scarf/scarf` (install-time analytics) is denied in `pnpm-workspace.yaml`.
+- **Storage**: local folder `STORAGE_DIR` (git-ignored) behind the `Storage` interface; download links are
+  HMAC-signed with `FILE_URL_SECRET` and expire (default 5 min), served by `GET /api/v1/files/*`.
+- **Jobs** run in-process via `setImmediate` after the request for now (not safe on serverless; revisit in D01).

@@ -45,7 +45,9 @@ Fill in the URLs (never commit these files):
 | `.env`      | `dev`       | dev branch, pooled (`-pooler` host) | dev branch, direct (no pooler) |
 | `.env.test` | `test`      | test branch, pooled                 | test branch, direct            |
 
-In `.env.test` also set `NODE_ENV=test` and `LOG_LEVEL=silent`.
+In `.env.test` also set `NODE_ENV=test`, `LOG_LEVEL=silent` and `STORAGE_DIR=storage-test`.
+In both files set `FILE_URL_SECRET` to a different random value of 32+ characters:
+`node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`.
 Neon console → your project → branch → **Connect** gives both strings (toggle "Connection pooling").
 Or with the Neon CLI: `neon connection-string dev --pooled` and `neon connection-string dev`.
 
@@ -54,6 +56,7 @@ Then:
 ```sh
 pnpm db:deploy      # apply migrations to the dev branch
 pnpm dev            # http://localhost:4000/api/v1/health → {"status":"ok","db":"ok",...}
+                    # http://localhost:4000/api/v1/docs → Swagger UI (not in production)
 pnpm test           # resets the TEST branch, then runs the tests
 ```
 
