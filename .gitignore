@@ -15,6 +15,7 @@ src/generated/
 
 # local uploads (lib/storage.ts, until R2 in D01)
 storage/
+storage-test/
 
 *.log
 .DS_Store

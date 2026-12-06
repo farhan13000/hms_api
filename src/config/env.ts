@@ -10,6 +10,8 @@ const EnvSchema = z.object({
   DB_BRANCH: z.enum(['dev', 'test', 'main']),
   DATABASE_URL: z.url('must be the Neon pooled connection string'),
   DIRECT_URL: z.url('must be the Neon direct connection string'),
+  STORAGE_DIR: z.string().min(1).default('storage'),
+  FILE_URL_SECRET: z.string().min(32, 'must be at least 32 random characters (signs file download links)'),
 });
 
 export type Env = z.infer<typeof EnvSchema>;
