@@ -116,6 +116,7 @@ describe('POST /auth/login', () => {
     expect(res.status).toBe(423);
     expect(problemOf(res).code).toBe('ACCOUNT_LOCKED');
     const row = await prisma.authUser.findUniqueOrThrow({ where: { id: user.id } });
+    expect(bodyOf<{ lockedUntil: string }>(res).lockedUntil).toBe(row.lockedUntil!.toISOString());
     // set by the API clock during the 5th attempt, a few seconds ago
     const lockMs = row.lockedUntil!.getTime() - Date.now();
     expect(lockMs).toBeGreaterThan(14 * 60_000);

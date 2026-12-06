@@ -26,6 +26,8 @@ export class AppError extends Error {
     public readonly code: string,
     public readonly detail: string,
     public readonly errors?: FieldError[],
+    /** Extra RFC 7807 members for this code, e.g. { lockedUntil } on ACCOUNT_LOCKED; listed in ProblemSchema. */
+    public readonly extensions?: Record<string, unknown>,
   ) {
     super(detail);
     this.name = 'AppError';

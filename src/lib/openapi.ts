@@ -22,6 +22,10 @@ export const ProblemSchema = registry.register(
       detail: z.string(),
       errors: z.array(z.object({ path: z.string(), message: z.string() })).optional(),
       requestId: z.string().optional(),
+      lockedUntil: z
+        .string()
+        .openapi({ format: 'date-time', description: 'ACCOUNT_LOCKED only: when sign-in is possible again' })
+        .optional(),
     })
     .openapi({ description: 'RFC 7807 problem details' }),
 );

@@ -134,7 +134,13 @@ export async function login(
 
 function lockedError(until: Date, now: Date) {
   const minutes = Math.max(1, Math.ceil((until.getTime() - now.getTime()) / 60_000));
-  return new AppError(423, 'ACCOUNT_LOCKED', `Too many wrong passwords. Try again in ${minutes} minute(s).`);
+  return new AppError(
+    423,
+    'ACCOUNT_LOCKED',
+    `Too many wrong passwords. Try again in ${minutes} minute(s).`,
+    undefined,
+    { lockedUntil: until.toISOString() }, // lets the web app show the time in any language
+  );
 }
 
 /** Revokes every live session of a family (logout, or a stolen token being reused). */

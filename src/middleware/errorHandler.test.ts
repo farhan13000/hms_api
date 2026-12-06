@@ -3,11 +3,18 @@ import request from 'supertest';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { makeApp, problemOf } from '../../test/make-app.js';
-import { conflict } from '../lib/errors.js';
+import { AppError, conflict } from '../lib/errors.js';
 
 const router = Router();
 router.get('/conflict', () => {
   throw conflict('PAYMENT_EXCEEDS_DUE', 'Payment is more than the amount due.');
+});
+router.get('/extended', () => {
+  throw new AppError(423, 'ACCOUNT_LOCKED', 'Locked.', undefined, {
+    lockedUntil: '2026-12-06T10:15:00.000Z',
+    code: 'HIJACKED',
+    status: 200,
+  });
 });
 router.get('/zod', () => {
   z.object({ qty: z.number().min(1) }).parse({ qty: 0 });
@@ -34,6 +41,16 @@ describe('errorHandler: RFC 7807 responses', () => {
       code: 'PAYMENT_EXCEEDS_DUE',
       detail: 'Payment is more than the amount due.',
       requestId: 'req-123',
+    });
+  });
+
+  it('adds extension members, which can never overwrite the standard ones', async () => {
+    const res = await request(app).get('/extended');
+    expect(res.status).toBe(423);
+    expect(res.body).toMatchObject({
+      code: 'ACCOUNT_LOCKED',
+      status: 423,
+      lockedUntil: '2026-12-06T10:15:00.000Z',
     });
   });
 

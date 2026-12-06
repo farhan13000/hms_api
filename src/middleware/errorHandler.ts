@@ -30,7 +30,12 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, next) => {
   const requestId = req.requestId;
 
   if (err instanceof AppError) {
-    return send(res, problem(err.status, err.code, err.detail, err.errors), requestId);
+    // Extensions first, so they can never overwrite the standard members.
+    return send(
+      res,
+      { ...err.extensions, ...problem(err.status, err.code, err.detail, err.errors) },
+      requestId,
+    );
   }
   if (err instanceof ZodError) {
     return send(
