@@ -9,8 +9,10 @@ import { logger } from './lib/logger.js';
 import { buildOpenApiDocument } from './lib/openapi.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { requestId } from './middleware/requestId.js';
+import { authRouter } from './modules/auth/routes.js';
 import { filesRouter } from './modules/files/routes.js';
 import { healthRouter } from './modules/health/routes.js';
+import { usersRouter } from './modules/users/routes.js';
 
 export const app = express();
 
@@ -29,6 +31,8 @@ app.use(cookieParser());
 const api = Router();
 api.use(healthRouter);
 api.use(filesRouter);
+api.use(authRouter);
+api.use(usersRouter);
 
 api.get('/openapi.json', (_req, res) => {
   res.json(buildOpenApiDocument());
