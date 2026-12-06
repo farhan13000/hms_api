@@ -9,7 +9,9 @@ export default defineConfig({
     env: readEnvFile('.env.test'),
     globalSetup: ['./test/global-setup.ts'],
     fileParallelism: false,
-    testTimeout: 20_000,
+    // Every request goes to Neon over the internet (~120 ms a round trip, a sign-in ~1-1.5 s), and some tests
+    // sign in up to 11 times; 60 s leaves room for a slow hour without hiding a real hang for long.
+    testTimeout: 60_000,
     hookTimeout: 120_000,
   },
 });

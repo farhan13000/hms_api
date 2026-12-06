@@ -30,9 +30,6 @@ const router = Router();
 router.use(authRouter);
 router.use(probe);
 const app = makeApp(router);
-// Tests that sign in 6-11 times in a row: each sign-in is a few Neon round trips,
-// which can exceed the 20 s default on a slow day.
-const LOGIN_HEAVY_TIMEOUT = 60_000;
 
 const login = (username: string, password: string, ip = newIp()) =>
   request(app).post('/auth/login').set('X-Forwarded-For', ip).send({ username, password });
@@ -108,27 +105,23 @@ describe('POST /auth/login', () => {
     expect(problemOf(res).code).toBe('INVALID_CREDENTIALS');
   });
 
-  it(
-    'locks the account for 15 minutes after 5 failures (423), even for the right password',
-    async () => {
-      const user = await createTestUser();
-      const ip = newIp();
-      const codes: (string | undefined)[] = [];
-      for (let i = 0; i < 5; i++) codes.push(problemOf(await login(user.username, 'Wrong-pass1', ip)).code);
-      expect(codes).toEqual([...Array<string>(4).fill('INVALID_CREDENTIALS'), 'ACCOUNT_LOCKED']);
+  it('locks the account for 15 minutes after 5 failures (423), even for the right password', async () => {
+    const user = await createTestUser();
+    const ip = newIp();
+    const codes: (string | undefined)[] = [];
+    for (let i = 0; i < 5; i++) codes.push(problemOf(await login(user.username, 'Wrong-pass1', ip)).code);
+    expect(codes).toEqual([...Array<string>(4).fill('INVALID_CREDENTIALS'), 'ACCOUNT_LOCKED']);
 
-      const res = await login(user.username, user.password, ip);
-      expect(res.status).toBe(423);
-      expect(problemOf(res).code).toBe('ACCOUNT_LOCKED');
-      const row = await prisma.authUser.findUniqueOrThrow({ where: { id: user.id } });
-      expect(bodyOf<{ lockedUntil: string }>(res).lockedUntil).toBe(row.lockedUntil!.toISOString());
-      // set by the API clock during the 5th attempt, a few seconds ago
-      const lockMs = row.lockedUntil!.getTime() - Date.now();
-      expect(lockMs).toBeGreaterThan(14 * 60_000);
-      expect(lockMs).toBeLessThanOrEqual(15 * 60_000);
-    },
-    LOGIN_HEAVY_TIMEOUT,
-  );
+    const res = await login(user.username, user.password, ip);
+    expect(res.status).toBe(423);
+    expect(problemOf(res).code).toBe('ACCOUNT_LOCKED');
+    const row = await prisma.authUser.findUniqueOrThrow({ where: { id: user.id } });
+    expect(bodyOf<{ lockedUntil: string }>(res).lockedUntil).toBe(row.lockedUntil!.toISOString());
+    // set by the API clock during the 5th attempt, a few seconds ago
+    const lockMs = row.lockedUntil!.getTime() - Date.now();
+    expect(lockMs).toBeGreaterThan(14 * 60_000);
+    expect(lockMs).toBeLessThanOrEqual(15 * 60_000);
+  });
 
   it('a successful sign-in resets the failure count', async () => {
     const user = await createTestUser();
@@ -146,21 +139,17 @@ describe('POST /auth/login', () => {
     expect(problemOf(res).code).toBe('ACCOUNT_INACTIVE');
   });
 
-  it(
-    'rate-limits sign-in attempts per IP: the 11th within a minute gets 429',
-    async () => {
-      const ip = newIp();
-      const statuses: number[] = [];
-      for (let i = 0; i < 11; i++) statuses.push((await login(`ghost${i}`, 'Wrong-pass1', ip)).status);
-      expect(statuses.slice(0, 10).every((s) => s === 401)).toBe(true);
-      expect(statuses[10]).toBe(429);
-      const res = await login('ghost', 'Wrong-pass1', ip);
-      expect(problemOf(res).code).toBe('TOO_MANY_LOGIN_ATTEMPTS');
-      // another IP is not affected
-      expect((await login('ghost', 'Wrong-pass1')).status).toBe(401);
-    },
-    LOGIN_HEAVY_TIMEOUT,
-  );
+  it('rate-limits sign-in attempts per IP: the 11th within a minute gets 429', async () => {
+    const ip = newIp();
+    const statuses: number[] = [];
+    for (let i = 0; i < 11; i++) statuses.push((await login(`ghost${i}`, 'Wrong-pass1', ip)).status);
+    expect(statuses.slice(0, 10).every((s) => s === 401)).toBe(true);
+    expect(statuses[10]).toBe(429);
+    const res = await login('ghost', 'Wrong-pass1', ip);
+    expect(problemOf(res).code).toBe('TOO_MANY_LOGIN_ATTEMPTS');
+    // another IP is not affected
+    expect((await login('ghost', 'Wrong-pass1')).status).toBe(401);
+  });
 
   it('validates the body (422)', async () => {
     const res = await request(app)
@@ -253,20 +242,16 @@ describe('logout', () => {
     expect((await request(app).post('/auth/logout')).status).toBe(204);
   });
 
-  it(
-    'POST /auth/logout-all ends every session of the user',
-    async () => {
-      const user = await createTestUser();
-      const a = await loginAs(app, user);
-      const b = await loginAs(app, user);
-      const res = await request(app).post('/auth/logout-all').set(bearer(a.accessToken));
-      expect(res.status).toBe(204);
-      expect((await refreshWith(a.refreshToken)).status).toBe(401);
-      expect((await refreshWith(b.refreshToken)).status).toBe(401);
-      expect((await request(app).post('/auth/logout-all')).status).toBe(401);
-    },
-    LOGIN_HEAVY_TIMEOUT,
-  );
+  it('POST /auth/logout-all ends every session of the user', async () => {
+    const user = await createTestUser();
+    const a = await loginAs(app, user);
+    const b = await loginAs(app, user);
+    const res = await request(app).post('/auth/logout-all').set(bearer(a.accessToken));
+    expect(res.status).toBe(204);
+    expect((await refreshWith(a.refreshToken)).status).toBe(401);
+    expect((await refreshWith(b.refreshToken)).status).toBe(401);
+    expect((await request(app).post('/auth/logout-all')).status).toBe(401);
+  });
 });
 
 describe('GET /auth/me and the guards', () => {
