@@ -190,3 +190,117 @@ model AuthSession {
   @@index([userId])
   @@map("auth_sessions")
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Masters (A04): hospital profile, departments, doctors, services and payer types. Never deleted: isActive = false.
+// Codes are UPPER_SNAKE-like and unique per table; money is BigInt paise; GST is in basis points (1800 = 18 %).
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Exactly one row (id = 1): the hospital's own details, printed on bills and shown in the app.
+model MastersHospitalProfile {
+  id             Int      @id @default(1)
+  name           String
+  address        String   @default("")
+  gstin          String?
+  phone          String?
+  email          String?
+  registrationNo String?  @map("registration_no")
+  /// lib/storage key of the logo (upload arrives with the web admin screens)
+  logoFileKey    String?  @map("logo_file_key")
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("masters_hospital_profile")
+}
+
+enum MastersDepartmentType {
+  CLINICAL
+  SERVICE
+  ADMIN
+
+  @@map("masters_department_type")
+}
+
+model MastersDepartment {
+  id        String                @id @default(uuid(7)) @db.Uuid
+  code      String                @unique
+  name      String
+  type      MastersDepartmentType
+  isActive  Boolean               @default(true) @map("is_active")
+  createdAt DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
+  doctors   MastersDoctor[]
+  services  MastersService[]
+
+  @@index([isActive, name])
+  @@map("masters_departments")
+}
+
+model MastersDoctor {
+  id                  String            @id @default(uuid(7)) @db.Uuid
+  code                String            @unique
+  /// the doctor's sign-in account, if any (auth_users.id; checked through the users service)
+  userId              String?           @unique @map("user_id") @db.Uuid
+  name                String
+  qualification       String            @default("")
+  registrationNo      String?           @map("registration_no")
+  registrationCouncil String?           @map("registration_council")
+  departmentId        String            @map("department_id") @db.Uuid
+  department          MastersDepartment @relation(fields: [departmentId], references: [id])
+  consultationFee     BigInt            @map("consultation_fee_paise")
+  followUpFee         BigInt            @map("follow_up_fee_paise")
+  /// a revisit within this many days pays the follow-up fee
+  followUpDays        Int               @default(7) @map("follow_up_days")
+  isActive            Boolean           @default(true) @map("is_active")
+  createdAt           DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([departmentId])
+  @@index([isActive, name])
+  @@map("masters_doctors")
+}
+
+model MastersServiceCategory {
+  id        String           @id @default(uuid(7)) @db.Uuid
+  code      String           @unique
+  name      String
+  isActive  Boolean          @default(true) @map("is_active")
+  createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+  services  MastersService[]
+
+  @@map("masters_service_categories")
+}
+
+/// The rate list: everything the hospital bills (consultation extras, procedures, bed charges, lab tests later).
+model MastersService {
+  id           String                 @id @default(uuid(7)) @db.Uuid
+  code         String                 @unique
+  name         String
+  categoryId   String                 @map("category_id") @db.Uuid
+  category     MastersServiceCategory @relation(fields: [categoryId], references: [id])
+  departmentId String?                @map("department_id") @db.Uuid
+  department   MastersDepartment?     @relation(fields: [departmentId], references: [id])
+  rate         BigInt                 @map("rate_paise")
+  /// basis points: 0 = exempt, 500 = 5 %, 1800 = 18 %
+  gstRateBp    Int                    @default(0) @map("gst_rate_bp")
+  hsnSac       String?                @map("hsn_sac")
+  isActive     Boolean                @default(true) @map("is_active")
+  createdAt    DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime               @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([categoryId])
+  @@index([isActive, name])
+  @@map("masters_services")
+}
+
+/// Who pays: CASH, CORPORATE (TPA / insurance later).
+model MastersPayerType {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  code      String   @unique
+  name      String
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("masters_payer_types")
+}
