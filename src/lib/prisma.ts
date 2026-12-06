@@ -7,8 +7,14 @@ import { type Prisma, PrismaClient } from '../generated/prisma/client.js';
 //
 // In development `tsx watch` re-imports modules on every change; keeping the client on globalThis stops
 // each reload from opening a new connection pool.
+//
+// Transactions may wait up to 10 s to start (Prisma's default is 2 s): a fresh Neon connection, or a compute
+// waking up after idling, can take longer than that, and the counter user would see a failed save.
 const createClient = () =>
-  new PrismaClient({ adapter: new PrismaNeon({ connectionString: env.DATABASE_URL }) });
+  new PrismaClient({
+    adapter: new PrismaNeon({ connectionString: env.DATABASE_URL }),
+    transactionOptions: { maxWait: 10_000, timeout: 10_000 },
+  });
 
 const globalForPrisma = globalThis as unknown as { hmsPrisma?: PrismaClient };
 

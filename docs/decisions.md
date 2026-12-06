@@ -63,3 +63,12 @@ endpoint differs from the one in `.env`. dev and test were created without an ex
 - **Storage**: local folder `STORAGE_DIR` (git-ignored) behind the `Storage` interface; download links are
   HMAC-signed with `FILE_URL_SECRET` and expire (default 5 min), served by `GET /api/v1/files/*`.
 - **Jobs** run in-process via `setImmediate` after the request for now (not safe on serverless; revisit in D01).
+
+## 2026-12-06 · Transaction timeouts and the numbering race test
+
+- PrismaClient default `transactionOptions: { maxWait: 10_000, timeout: 10_000 }` (Prisma's defaults are 2 s / 5 s).
+  A test run failed with "Unable to start a transaction in the given time" on a fresh Neon connection; counter users
+  would see the same as a failed save.
+- The 200-call numbering race takes about 2-2.5 min over the network to Neon (Singapore). It keeps
+  `SELECT … FOR UPDATE` as CLAUDE.md says; its limit is 5 min (the developer chose this over a single
+  `UPDATE … RETURNING`).

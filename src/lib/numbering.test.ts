@@ -75,7 +75,7 @@ describe('numbering (Neon test branch)', () => {
     // Each call is its own transaction; they queue on the row lock (SELECT ... FOR UPDATE).
     const numbers = await Promise.all(
       Array.from({ length: 200 }, () =>
-        prisma.$transaction((tx) => next(tx, docType, DEC_2026), { maxWait: 170_000, timeout: 170_000 }),
+        prisma.$transaction((tx) => next(tx, docType, DEC_2026), { maxWait: 290_000, timeout: 290_000 }),
       ),
     );
 
@@ -84,5 +84,5 @@ describe('numbering (Neon test branch)', () => {
     expect(values).toEqual(Array.from({ length: 200 }, (_, i) => i + 1));
     const row = await prisma.numberSequence.findFirstOrThrow({ where: { docType } });
     expect(row.nextValue).toBe(201);
-  }, 180_000);
+  }, 300_000); // ~2.5 min over the network to Neon; 5 min limit leaves headroom (decision 2026-12-06)
 });
