@@ -3,7 +3,13 @@ import { errors as joseErrors, jwtVerify, SignJWT } from 'jose';
 import { env } from '../../config/env.js';
 import { unauthorized } from '../../lib/errors.js';
 
-export const ACCESS_TOKEN_TTL_SECONDS = 15 * 60; // 15 min
+export const DEFAULT_ACCESS_TOKEN_TTL_SECONDS = 15 * 60; // 15 min
+
+/** 15 min. Outside production ACCESS_TOKEN_TTL_SECONDS may shorten it (e.g. 60) to try token refresh by hand. */
+export const accessTokenTtlSeconds = (): number =>
+  env.NODE_ENV !== 'production' && env.ACCESS_TOKEN_TTL_SECONDS
+    ? env.ACCESS_TOKEN_TTL_SECONDS
+    : DEFAULT_ACCESS_TOKEN_TTL_SECONDS;
 export const SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 h from login (fixed for the whole session family)
 export const REFRESH_COOKIE = 'hms_rt';
 export const REFRESH_COOKIE_PATH = '/api/v1/auth';
@@ -22,9 +28,9 @@ export type AccessClaims = {
   pwc: boolean;
 };
 
-/** Signs a 15-minute access token (HS256). It is sent in the JSON body and kept in memory by the web app. */
+/** Signs an access token (15 min, see accessTokenTtlSeconds) (HS256). It is sent in the JSON body and kept in memory by the web app. */
 export async function signAccessToken(claims: AccessClaims): Promise<{ token: string; expiresAt: Date }> {
-  const expiresAt = new Date(Date.now() + ACCESS_TOKEN_TTL_SECONDS * 1000);
+  const expiresAt = new Date(Date.now() + accessTokenTtlSeconds() * 1000);
   const token = await new SignJWT({ roles: claims.roles, sid: claims.sid, pwc: claims.pwc })
     .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
     .setSubject(claims.sub)

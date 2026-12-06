@@ -13,6 +13,8 @@ const EnvSchema = z.object({
   STORAGE_DIR: z.string().min(1).default('storage'),
   FILE_URL_SECRET: z.string().min(32, 'must be at least 32 random characters (signs file download links)'),
   JWT_SECRET: z.string().min(32, 'must be at least 32 random characters (signs access tokens)'),
+  // Dev / test only: shorter access tokens to try the web app's refresh logic. Production always uses 15 min.
+  ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().min(30).max(3600).optional(),
   LOGIN_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(10),
   // only the seed needs these
   ADMIN_USERNAME: z.string().min(3).optional(),
