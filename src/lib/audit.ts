@@ -48,7 +48,9 @@ export async function audit(tx: Tx, entry: AuditEntry): Promise<void> {
 }
 
 /** actorId, ip and requestId taken from the request: spread into audit(). */
-export const auditMeta = (req: Request) => ({
+/** Takes only the fields it reads, so it accepts any validated request type. */
+export type AuditRequest = Pick<Request, 'user' | 'ip' | 'requestId'>;
+export const auditMeta = (req: AuditRequest) => ({
   actorId: req.user?.id ?? null,
   ip: req.ip ?? null,
   requestId: req.requestId,
