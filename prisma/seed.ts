@@ -1,8 +1,11 @@
-// pnpm db:seed: roles, permissions and the first admin (A03). Masters and demo data arrive in A04.
-// Safe to run more than once.
+// pnpm db:seed: what every database needs (dev, test, production). Safe to run more than once.
+// - roles, permissions and the first admin (A03)
+// - a number series for every document type with the default prefix (A04)
+// Demo masters (departments, doctors, rate list) are separate: pnpm db:seed:demo (dev only).
 import { env } from '../src/config/env.js';
 import { prisma } from '../src/lib/prisma.js';
 import { seedAuth } from '../src/modules/auth/seed.js';
+import { ensureDefaultSeries } from '../src/modules/numbering/service.js';
 
 const { adminCreated } = await seedAuth(prisma, {
   username: env.ADMIN_USERNAME,
@@ -13,4 +16,6 @@ console.log(
     ? `seed: roles and permissions loaded; admin user "${env.ADMIN_USERNAME}" created (password from ADMIN_PASSWORD)`
     : 'seed: roles and permissions loaded; admin user already exists or ADMIN_USERNAME / ADMIN_PASSWORD not set',
 );
+const series = await prisma.$transaction((tx) => ensureDefaultSeries(tx));
+console.log(`seed: number series ready (${series} created)`);
 await prisma.$disconnect();
