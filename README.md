@@ -91,8 +91,9 @@ sessionExpiresAt }` and sets the refresh cookie `hms_rt` (httpOnly, SameSite=Lax
   production). Send the access token as `Authorization: Bearer <token>`; it lasts 15 min.
 - `POST /api/v1/auth/refresh` (cookie only) gives a new access token and rotates the cookie. A sign-in lasts 8 h
   from login, however often it is refreshed. Reusing an old refresh token ends that sign-in everywhere.
-- 5 wrong passwords lock the account for 15 min; more than `LOGIN_RATE_LIMIT_PER_MINUTE` (default 10) attempts per IP
+- 5 wrong passwords lock the account for 15 min (423 `ACCOUNT_LOCKED` with `lockedUntil`); more than `LOGIN_RATE_LIMIT_PER_MINUTE` (default 10) attempts per IP
   per minute get 429.
 - New users and password resets get a temporary password; until it is changed, only `/auth/me`,
   `/auth/change-password` and `/auth/logout-all` work (403 `PASSWORD_CHANGE_REQUIRED`).
+- To try token refresh by hand, set `ACCESS_TOKEN_TTL_SECONDS=60` in `.env` (ignored in production).
 - Try it in Swagger UI (`/api/v1/docs`): log in, copy `accessToken`, click **Authorize**.

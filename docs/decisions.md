@@ -100,3 +100,11 @@ endpoint differs from the one in `.env`. dev and test were created without an ex
 - **Admin safety**: an admin cannot deactivate themself or remove their own ADMIN role (409).
 - **Guards** (`requireAuth`, `requirePermission`) declare params/query/body as `unknown`, and `auditMeta()` takes only
   the fields it reads, so they combine with `validate()` without type casts.
+
+## 2026-12-06 · Small API changes requested in W02 (developer's "go 1 and 2")
+
+- `ACCESS_TOKEN_TTL_SECONDS` (30-3600, optional) shortens access tokens outside production, so the web app's refresh
+  logic can be tried by hand (e.g. 60). Production always uses 15 min whatever the setting says.
+- Problems may carry extra RFC 7807 members (`AppError` `extensions`), listed in `ProblemSchema`. They are merged
+  before the standard members, so they can never change `code` or `status`. First use: `ACCOUNT_LOCKED` sends
+  `lockedUntil` (ISO time), so the web app can show the unlock time in Hindi as well as English.
