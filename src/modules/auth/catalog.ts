@@ -1,0 +1,260 @@
+// Roles and permissions shipped with HMS. The seed adds anything missing here to the database; it never
+// removes mappings an admin has added. Codes are stable: the frontend (<Can permission="...">) and
+// requirePermission('...') use them.
+//
+// NOTE: the actions and the default role mapping are a first version made before the module specs were
+// filled in. Review them module by module when each spec arrives (PROGRESS.md open question).
+
+export const ROLES = [
+  ['ADMIN', 'Administrator'],
+  ['RECEPTIONIST', 'Receptionist'],
+  ['DOCTOR', 'Doctor'],
+  ['NURSE', 'Nurse'],
+  ['WARD_SISTER', 'Ward sister'],
+  ['CASHIER', 'Cashier'],
+  ['BILLING_EXECUTIVE', 'Billing executive'],
+  ['INSURANCE_DESK', 'Insurance desk'],
+  ['PHARMACIST', 'Pharmacist'],
+  ['STORE_KEEPER', 'Store keeper'],
+  ['PURCHASE_OFFICER', 'Purchase officer'],
+  ['LAB_TECHNICIAN', 'Lab technician'],
+  ['PATHOLOGIST', 'Pathologist'],
+  ['RADIOGRAPHER', 'Radiographer'],
+  ['RADIOLOGIST', 'Radiologist'],
+  ['ER_DOCTOR', 'Emergency doctor'],
+  ['OT_STAFF', 'OT staff'],
+  ['ANAESTHETIST', 'Anaesthetist'],
+  ['HR_EXECUTIVE', 'HR executive'],
+  ['PAYROLL_OFFICER', 'Payroll officer'],
+  ['BIOMEDICAL_ENGINEER', 'Biomedical engineer'],
+  ['ACCOUNTS', 'Accounts'],
+  ['MANAGEMENT', 'Management'],
+  ['HOD', 'Head of department'],
+] as const;
+
+export type RoleCode = (typeof ROLES)[number][0];
+
+/** ADMIN is allowed everything (requirePermission checks this), so it needs no mapping rows. */
+export const SUPER_ROLE: RoleCode = 'ADMIN';
+
+const P = (module: string, actions: Record<string, string>) =>
+  Object.entries(actions).map(([action, description]) => ({
+    code: `${module}.${action}`,
+    module,
+    description,
+  }));
+
+export const PERMISSIONS = [
+  ...P('patient', {
+    view: 'View patients',
+    create: 'Register patients',
+    edit: 'Edit patient details',
+    merge: 'Merge duplicate patients',
+  }),
+  ...P('opd', {
+    view: 'View OPD visits',
+    register: 'Register OPD visits',
+    'token.manage': 'Manage OPD tokens',
+    'queue.view': 'View doctor queues',
+  }),
+  ...P('ipd', {
+    view: 'View admissions',
+    admit: 'Admit patients',
+    transfer: 'Transfer beds / wards',
+    discharge: 'Discharge patients',
+    'bed.manage': 'Manage beds',
+  }),
+  ...P('emr', {
+    view: 'View medical records',
+    write: 'Write clinical notes',
+    prescribe: 'Write prescriptions',
+    sign: 'Sign clinical documents',
+  }),
+  ...P('nursing', {
+    view: 'View nursing records',
+    'vitals.record': 'Record vitals',
+    'mar.administer': 'Record medication administration',
+    'notes.write': 'Write nursing notes',
+  }),
+  ...P('pharmacy', {
+    view: 'View pharmacy sales',
+    sell: 'Sell medicines',
+    return: 'Take medicine returns',
+    discount: 'Give pharmacy discounts',
+  }),
+  ...P('stock', {
+    view: 'View stock',
+    receive: 'Receive stock',
+    adjust: 'Adjust stock',
+    transfer: 'Transfer stock between stores',
+    audit: 'Run stock audits',
+  }),
+  ...P('billing', {
+    view: 'View bills',
+    create: 'Create bills',
+    collect: 'Collect payments',
+    discount: 'Give bill discounts',
+    cancel: 'Cancel bills',
+    refund: 'Refund payments',
+  }),
+  ...P('insurance', {
+    view: 'View insurance cases',
+    preauth: 'Send pre-authorisations',
+    'claim.manage': 'Manage claims',
+  }),
+  ...P('lab', {
+    view: 'View lab orders',
+    order: 'Order lab tests',
+    'sample.collect': 'Collect samples',
+    'result.enter': 'Enter results',
+    'result.verify': 'Verify and release results',
+  }),
+  ...P('radiology', {
+    view: 'View radiology orders',
+    order: 'Order imaging',
+    'report.write': 'Write reports',
+    'report.verify': 'Verify reports',
+  }),
+  ...P('er', {
+    view: 'View emergency cases',
+    register: 'Register emergency cases',
+    triage: 'Triage patients',
+  }),
+  ...P('ot', { view: 'View OT schedule', schedule: 'Schedule surgeries', 'notes.write': 'Write OT notes' }),
+  ...P('icu', { view: 'View ICU charts', 'chart.write': 'Write ICU charts' }),
+  ...P('procurement', {
+    view: 'View procurement',
+    'indent.create': 'Raise indents',
+    'po.create': 'Create purchase orders',
+    'po.approve': 'Approve purchase orders',
+    'grn.create': 'Record goods received',
+  }),
+  ...P('assets', { view: 'View assets', manage: 'Manage assets', maintenance: 'Record maintenance' }),
+  ...P('hr', {
+    view: 'View staff records',
+    'employee.manage': 'Manage employees',
+    'attendance.manage': 'Manage attendance',
+    'leave.approve': 'Approve leave',
+  }),
+  ...P('payroll', { view: 'View payroll', run: 'Run payroll', approve: 'Approve payroll' }),
+  ...P('reports', {
+    view: 'View reports',
+    finance: 'View financial reports',
+    clinical: 'View clinical reports',
+    export: 'Export reports',
+  }),
+  ...P('abdm', { view: 'View ABDM records', link: 'Link ABHA records', 'consent.manage': 'Manage consents' }),
+  ...P('admin', {
+    'users.view': 'View users and roles',
+    'users.manage': 'Create and change users',
+    'roles.manage': 'Change role permissions',
+    'settings.manage': 'Change settings',
+    'masters.manage': 'Manage master data',
+    'audit.view': 'View the audit log',
+  }),
+];
+
+const DOCTOR = [
+  'patient.view',
+  'opd.view',
+  'opd.queue.view',
+  'ipd.view',
+  'emr.*',
+  'nursing.view',
+  'lab.view',
+  'lab.order',
+  'radiology.view',
+  'radiology.order',
+  'er.view',
+  'ot.view',
+  'icu.view',
+  'reports.clinical',
+];
+const NURSE = [
+  'patient.view',
+  'ipd.view',
+  'emr.view',
+  'nursing.*',
+  'lab.view',
+  'lab.sample.collect',
+  'er.view',
+  'er.triage',
+  'icu.view',
+  'icu.chart.write',
+];
+
+/** Default permissions per role; "module.*" means every permission of that module. */
+export const DEFAULT_ROLE_PERMISSIONS: Record<Exclude<RoleCode, 'ADMIN'>, string[]> = {
+  RECEPTIONIST: [
+    'patient.view',
+    'patient.create',
+    'patient.edit',
+    'opd.*',
+    'ipd.view',
+    'billing.view',
+    'er.view',
+    'er.register',
+    'abdm.view',
+    'abdm.link',
+  ],
+  DOCTOR,
+  NURSE,
+  WARD_SISTER: [...NURSE, 'ipd.transfer', 'ipd.bed.manage', 'stock.view', 'procurement.indent.create'],
+  CASHIER: ['patient.view', 'opd.view', 'billing.view', 'billing.create', 'billing.collect', 'pharmacy.view'],
+  BILLING_EXECUTIVE: [
+    'patient.view',
+    'ipd.view',
+    'billing.view',
+    'billing.create',
+    'billing.collect',
+    'billing.discount',
+    'billing.cancel',
+    'insurance.view',
+    'reports.view',
+    'reports.finance',
+  ],
+  INSURANCE_DESK: ['patient.view', 'ipd.view', 'billing.view', 'insurance.*'],
+  PHARMACIST: ['patient.view', 'emr.view', 'pharmacy.*', 'stock.view', 'stock.receive'],
+  STORE_KEEPER: ['stock.*', 'procurement.view', 'procurement.indent.create', 'procurement.grn.create'],
+  PURCHASE_OFFICER: ['procurement.*', 'stock.view', 'assets.view'],
+  LAB_TECHNICIAN: ['patient.view', 'lab.view', 'lab.sample.collect', 'lab.result.enter'],
+  PATHOLOGIST: ['patient.view', 'emr.view', 'lab.*'],
+  RADIOGRAPHER: ['patient.view', 'radiology.view'],
+  RADIOLOGIST: ['patient.view', 'emr.view', 'radiology.*'],
+  ER_DOCTOR: [...DOCTOR, 'er.*'],
+  OT_STAFF: ['patient.view', 'ot.view', 'ot.notes.write', 'stock.view'],
+  ANAESTHETIST: ['patient.view', 'emr.view', 'emr.write', 'ot.*', 'icu.view'],
+  HR_EXECUTIVE: ['hr.*'],
+  PAYROLL_OFFICER: ['hr.view', 'payroll.view', 'payroll.run'],
+  BIOMEDICAL_ENGINEER: ['assets.*'],
+  ACCOUNTS: [
+    'billing.view',
+    'billing.refund',
+    'reports.view',
+    'reports.finance',
+    'reports.export',
+    'payroll.view',
+    'payroll.approve',
+    'procurement.view',
+  ],
+  MANAGEMENT: ['patient.view', 'billing.view', 'reports.*', 'admin.audit.view'],
+  HOD: ['patient.view', 'emr.view', 'reports.view', 'reports.clinical', 'hr.leave.approve'],
+};
+
+/** Expands "module.*" against the catalog; throws on a code that does not exist (catches typos). */
+export function expandPermissions(patterns: readonly string[]): string[] {
+  const all = PERMISSIONS.map((p) => p.code);
+  const out = new Set<string>();
+  for (const pattern of patterns) {
+    if (pattern.endsWith('.*')) {
+      const prefix = pattern.slice(0, -1);
+      const matches = all.filter((c) => c.startsWith(prefix));
+      if (!matches.length) throw new Error(`no permissions match "${pattern}"`);
+      matches.forEach((m) => out.add(m));
+    } else {
+      if (!all.includes(pattern)) throw new Error(`unknown permission "${pattern}"`);
+      out.add(pattern);
+    }
+  }
+  return [...out].sort();
+}

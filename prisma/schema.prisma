@@ -92,3 +92,101 @@ model NotifyMessage {
   @@index([status, createdAt])
   @@map("core_notify_messages")
 }
+
+/// Fixed-window counters for rate limits (login attempts per IP). Kept in the database, not in memory,
+/// so limits hold across serverless instances.
+model RateLimit {
+  key     String   @id
+  hits    Int
+  resetAt DateTime @map("reset_at") @db.Timestamptz(3)
+
+  @@map("core_rate_limits")
+}
+
+// ---------------------------------------------------------------------------------------------
+// auth: users, roles, permissions, refresh sessions (A03)
+// ---------------------------------------------------------------------------------------------
+
+model AuthUser {
+  id                 String    @id @default(uuid(7)) @db.Uuid
+  /// stored lower-case; login is case-insensitive
+  username           String    @unique
+  name               String
+  mobile             String?
+  passwordHash       String    @map("password_hash")
+  isActive           Boolean   @default(true) @map("is_active")
+  mustChangePassword Boolean   @default(false) @map("must_change_password")
+  failedLogins       Int       @default(0) @map("failed_logins")
+  lockedUntil        DateTime? @map("locked_until") @db.Timestamptz(3)
+  lastLoginAt        DateTime? @map("last_login_at") @db.Timestamptz(3)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  roles    AuthUserRole[]
+  sessions AuthSession[]
+
+  @@map("auth_users")
+}
+
+model AuthRole {
+  /// e.g. RECEPTIONIST
+  code        String               @id
+  name        String
+  users       AuthUserRole[]
+  permissions AuthRolePermission[]
+
+  @@map("auth_roles")
+}
+
+model AuthPermission {
+  /// e.g. billing.refund
+  code        String               @id
+  /// e.g. billing
+  module      String
+  description String
+  roles       AuthRolePermission[]
+
+  @@index([module])
+  @@map("auth_permissions")
+}
+
+model AuthRolePermission {
+  roleCode       String         @map("role_code")
+  permissionCode String         @map("permission_code")
+  role           AuthRole       @relation(fields: [roleCode], references: [code], onDelete: Cascade)
+  permission     AuthPermission @relation(fields: [permissionCode], references: [code], onDelete: Cascade)
+
+  @@id([roleCode, permissionCode])
+  @@map("auth_role_permissions")
+}
+
+model AuthUserRole {
+  userId   String   @map("user_id") @db.Uuid
+  roleCode String   @map("role_code")
+  user     AuthUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role     AuthRole @relation(fields: [roleCode], references: [code])
+
+  @@id([userId, roleCode])
+  @@map("auth_user_roles")
+}
+
+/// One row per refresh token. Rotation revokes the row and creates a new one in the same family;
+/// using a revoked token again revokes the whole family (token theft).
+model AuthSession {
+  id               String    @id @default(uuid(7)) @db.Uuid
+  userId           String    @map("user_id") @db.Uuid
+  /// sha256 of the refresh token (the token itself is never stored)
+  refreshTokenHash String    @unique @map("refresh_token_hash")
+  family           String    @db.Uuid
+  /// fixed 8 h after login for the whole family (end of shift)
+  expiresAt        DateTime  @map("expires_at") @db.Timestamptz(3)
+  revokedAt        DateTime? @map("revoked_at") @db.Timestamptz(3)
+  ip               String?
+  userAgent        String?   @map("user_agent")
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  user             AuthUser  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([family])
+  @@index([userId])
+  @@map("auth_sessions")
+}
