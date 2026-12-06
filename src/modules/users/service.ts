@@ -217,3 +217,8 @@ export async function listRoles() {
     permissions: r.permissions.map((p) => p.permissionCode),
   }));
 }
+
+/** For other modules (e.g. linking a doctor to a sign-in account): does the user exist, and is it active? */
+export async function findUserStatus(id: string): Promise<{ id: string; isActive: boolean } | null> {
+  return prisma.authUser.findUnique({ where: { id }, select: { id: true, isActive: true } });
+}

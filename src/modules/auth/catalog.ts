@@ -149,6 +149,7 @@ export const PERMISSIONS = [
     'users.manage': 'Create and change users',
     'roles.manage': 'Change role permissions',
     'settings.manage': 'Change settings',
+    'masters.view': 'View master data (departments, doctors, rate list)',
     'masters.manage': 'Manage master data',
     'audit.view': 'View the audit log',
   }),
@@ -236,8 +237,9 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<Exclude<RoleCode, 'ADMIN'>, string
     'payroll.view',
     'payroll.approve',
     'procurement.view',
+    'admin.masters.view',
   ],
-  MANAGEMENT: ['patient.view', 'billing.view', 'reports.*', 'admin.audit.view'],
+  MANAGEMENT: ['patient.view', 'billing.view', 'reports.*', 'admin.audit.view', 'admin.masters.view'],
   HOD: ['patient.view', 'emr.view', 'reports.view', 'reports.clinical', 'hr.leave.approve'],
 };
 
