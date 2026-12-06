@@ -72,3 +72,31 @@ endpoint differs from the one in `.env`. dev and test were created without an ex
 - The 200-call numbering race takes about 2-2.5 min over the network to Neon (Singapore). It keeps
   `SELECT … FOR UPDATE` as CLAUDE.md says; its limit is 5 min (the developer chose this over a single
   `UPDATE … RETURNING`).
+
+## 2026-12-06 · A03 auth, roles and permissions
+
+- **Tokens**: access JWT HS256 (`jose`), 15 min, claims `sub`, `roles`, `sid`, `pwc` (must change password),
+  issuer `hms-api`, audience `hms`. Refresh token: 256 random bits (base64url) in cookie `hms_rt`, stored as sha256
+  in `auth_sessions`, rotated on every refresh.
+- **Session length**: fixed 8 h from login (no sliding); a rotated session keeps its family's `expiresAt`
+  (developer accepted the default).
+- **Reuse detection**: refreshing with a revoked token, or two refreshes racing on one token (conditional
+  `updateMany`), revokes the whole family and is audited as `auth.refresh_reuse`.
+- **Access tokens are not checked against the DB per request**: they live 15 min at most; logout, deactivation,
+  password change and reset revoke refresh sessions, so access ends within 15 min. Permissions are read from the DB
+  per role with a 60 s cache per instance, so role changes apply within a minute.
+- **Lockout**: 5 failures → locked 15 min, counted in one SQL statement (parallel attempts cannot skip it). The
+  lock end uses the API clock, the same clock the lock check uses (the database clock differed by ~1.5 s).
+  Unknown usernames run a dummy argon2 verify so timing does not reveal which usernames exist.
+- **Login rate limit**: express-rate-limit with a Postgres store (`core_rate_limits`) instead of its in-memory
+  store, which would not hold on serverless (each instance has its own memory). Keyed by `req.ip` (trust proxy =
+  loopback; revisit the proxy setting in D01).
+- **Passwords**: argon2id (memory 19 MiB, time 2, OWASP baseline); 8-128 characters with a letter and a digit, not
+  containing the username. Temporary passwords: 12 characters from an alphabet without look-alikes (0/O, 1/l/I).
+- **First admin** comes from `ADMIN_USERNAME` / `ADMIN_PASSWORD` in `.env` via `pnpm db:seed`, created once, never
+  overwritten (developer accepted the default). ADMIN has every permission without mapping rows.
+- **Permission catalog** (`src/modules/auth/catalog.ts`) is a first version (~110 codes, 21 modules) with default
+  role mappings using `module.*`; it must be checked against the module specs when they arrive (open question).
+- **Admin safety**: an admin cannot deactivate themself or remove their own ADMIN role (409).
+- **Guards** (`requireAuth`, `requirePermission`) declare params/query/body as `unknown`, and `auditMeta()` takes only
+  the fields it reads, so they combine with `validate()` without type casts.

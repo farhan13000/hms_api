@@ -46,8 +46,10 @@ Fill in the URLs (never commit these files):
 | `.env.test` | `test`      | test branch, pooled                 | test branch, direct            |
 
 In `.env.test` also set `NODE_ENV=test`, `LOG_LEVEL=silent` and `STORAGE_DIR=storage-test`.
-In both files set `FILE_URL_SECRET` to a different random value of 32+ characters:
+In both files set `FILE_URL_SECRET` and `JWT_SECRET`, each to a different random value of 32+ characters:
 `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`.
+In `.env` also set `ADMIN_USERNAME` (e.g. `admin`) and `ADMIN_PASSWORD` (8+ characters with a letter and a digit):
+`pnpm db:seed` creates that first admin once and never overwrites the password afterwards.
 Neon console → your project → branch → **Connect** gives both strings (toggle "Connection pooling").
 Or with the Neon CLI: `neon connection-string dev --pooled` and `neon connection-string dev`.
 
@@ -55,6 +57,7 @@ Then:
 
 ```sh
 pnpm db:deploy      # apply migrations to the dev branch
+pnpm db:seed        # roles, permissions and the first admin (ADMIN_USERNAME / ADMIN_PASSWORD)
 pnpm dev            # http://localhost:4000/api/v1/health → {"status":"ok","db":"ok",...}
                     # http://localhost:4000/api/v1/docs → Swagger UI (not in production)
 pnpm test           # resets the TEST branch, then runs the tests
@@ -71,7 +74,7 @@ pnpm test           # resets the TEST branch, then runs the tests
 | `pnpm test`                 | Vitest + Supertest on the Neon **test** branch (refuses any other branch)              |
 | `pnpm db:migrate`           | `prisma migrate dev`: create + apply a migration on dev. If it asks to reset dev: stop |
 | `pnpm db:deploy`            | apply pending migrations without creating new ones                                     |
-| `pnpm db:seed`              | demo seed (from A04)                                                                   |
+| `pnpm db:seed`              | roles, permissions, first admin (A03); demo data from A04                              |
 | `pnpm db:studio`            | Prisma Studio on the dev branch                                                        |
 | `pnpm format`               | Prettier                                                                               |
 
@@ -80,3 +83,16 @@ pnpm test           # resets the TEST branch, then runs the tests
 `test/global-setup.ts` reads `.env.test` and calls `test/branch-guard.ts` first. It stops unless `DB_BRANCH=test`,
 both URLs point to the same Neon endpoint, and that endpoint is not the one in `.env`. Only then does it run
 `prisma migrate reset --force` on the test branch. If an AI agent runs the tests, Prisma asks for your consent first.
+
+## Signing in (A03)
+
+- `POST /api/v1/auth/login` with `{ "username", "password" }` returns `{ accessToken, accessTokenExpiresAt,
+sessionExpiresAt }` and sets the refresh cookie `hms_rt` (httpOnly, SameSite=Lax, path `/api/v1/auth`, Secure in
+  production). Send the access token as `Authorization: Bearer <token>`; it lasts 15 min.
+- `POST /api/v1/auth/refresh` (cookie only) gives a new access token and rotates the cookie. A sign-in lasts 8 h
+  from login, however often it is refreshed. Reusing an old refresh token ends that sign-in everywhere.
+- 5 wrong passwords lock the account for 15 min; more than `LOGIN_RATE_LIMIT_PER_MINUTE` (default 10) attempts per IP
+  per minute get 429.
+- New users and password resets get a temporary password; until it is changed, only `/auth/me`,
+  `/auth/change-password` and `/auth/logout-all` work (403 `PASSWORD_CHANGE_REQUIRED`).
+- Try it in Swagger UI (`/api/v1/docs`): log in, copy `accessToken`, click **Authorize**.
