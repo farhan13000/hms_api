@@ -1,0 +1,61 @@
+import { z } from 'zod';
+import { ROLES } from '../auth/catalog.js';
+
+const roleCodes = ROLES.map(([code]) => code) as [string, ...string[]];
+const Time24h = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'A time like 06:00 (24-hour)');
+const BasisPoints = z.number().int().min(0).max(10000);
+
+type Definition<S extends z.ZodType> = { schema: S; default: z.output<S>; description: string };
+const define = <S extends z.ZodType>(d: Definition<S>) => d;
+
+/**
+ * Every hospital-editable setting: its Zod schema (checked on write AND on read) and its default.
+ * A setting not stored yet reads as its default. Add new keys here; other modules read them with getAppSetting().
+ */
+export const SETTINGS = {
+  'opd.tokenResetTime': define({
+    schema: Time24h,
+    default: '00:00',
+    description: 'OPD token numbers start again at 1 every day at this time (IST)',
+  }),
+  'opd.tokenFormat': define({
+    schema: z.object({
+      prefix: z.string().regex(/^[A-Z]{0,4}$/, 'Up to 4 capital letters'),
+      padding: z.number().int().min(1).max(5),
+    }),
+    default: { prefix: 'T', padding: 3 },
+    description: 'OPD token look, e.g. T-007 (prefix, digits); tokens count per doctor per day',
+  }),
+  'billing.cashPaymentLimitPaise': define({
+    schema: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    default: 19_999_900,
+    description:
+      'Largest cash payment accepted per bill, in paise (₹1,99,999: cash of ₹2 lakh or more is not allowed)',
+  }),
+  'billing.discountLimitBp': define({
+    schema: z.partialRecord(z.enum(roleCodes), BasisPoints),
+    default: { CASHIER: 0, BILLING_EXECUTIVE: 1000, ACCOUNTS: 2000, MANAGEMENT: 10000 },
+    description:
+      'Highest discount each role may give on a bill, in basis points (1000 = 10 %); roles not listed: none',
+  }),
+  'billing.billFooterText': define({
+    schema: z.string().trim().max(500),
+    default: 'Thank you. Wishing you good health.',
+    description: 'Text printed at the bottom of bills and receipts',
+  }),
+  'billing.receiptPaperSize': define({
+    schema: z.enum(['A4', 'A5', 'THERMAL_80MM']),
+    default: 'THERMAL_80MM',
+    description: 'Paper for printed receipts',
+  }),
+  'pharmacy.nearExpiryDays': define({
+    schema: z.number().int().min(1).max(365),
+    default: 90,
+    description: 'Stock expiring within this many days is flagged as near expiry',
+  }),
+} as const;
+
+export type SettingKey = keyof typeof SETTINGS;
+export type SettingValue<K extends SettingKey> = z.output<(typeof SETTINGS)[K]['schema']>;
+export const SETTING_KEYS = Object.keys(SETTINGS) as SettingKey[];
+export const isSettingKey = (key: string): key is SettingKey => key in SETTINGS;

@@ -67,3 +67,27 @@ export async function configureSeries(
     update: { prefix: input.prefix, padding },
   });
 }
+
+/**
+ * What the next number of `docType` will look like in the financial year of `at`, without taking it
+ * (no lock, nothing written). For the numbering-format screen. A new year that has no row yet starts at 1
+ * with the latest prefix / padding, exactly as next() would. null = never configured.
+ */
+export async function peek(
+  db: Tx,
+  docType: string,
+  at: Date = new Date(),
+): Promise<{ fy: string; prefix: string; padding: number; nextValue: number; preview: string } | null> {
+  const fy = financialYear(at).label;
+  const current = await db.numberSequence.findUnique({ where: { docType_fy: { docType, fy } } });
+  const row = current ?? (await db.numberSequence.findFirst({ where: { docType }, orderBy: { fy: 'desc' } }));
+  if (!row) return null;
+  const nextValue = current ? current.nextValue : 1;
+  return {
+    fy,
+    prefix: row.prefix,
+    padding: row.padding,
+    nextValue,
+    preview: formatNumber(row.prefix, fy, nextValue, row.padding),
+  };
+}

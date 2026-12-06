@@ -22,6 +22,33 @@ describe('OpenAPI', () => {
     expect(Object.keys(doc.components.schemas)).toEqual(expect.arrayContaining(['Problem', 'Health']));
   });
 
+  it('lists the A04 masters, settings and numbering endpoints', async () => {
+    const doc = bodyOf<Doc>(await request(app).get('/api/v1/openapi.json'));
+    const expected: [string, string][] = [
+      ['/masters/departments', 'get'],
+      ['/masters/departments', 'post'],
+      ['/masters/departments/options', 'get'],
+      ['/masters/departments/{id}', 'patch'],
+      ['/masters/departments/{id}/deactivate', 'post'],
+      ['/masters/departments/{id}/activate', 'post'],
+      ['/masters/doctors', 'get'],
+      ['/masters/doctors/options', 'get'],
+      ['/masters/services', 'post'],
+      ['/masters/services/options', 'get'],
+      ['/masters/service-categories', 'get'],
+      ['/masters/payer-types/{id}', 'patch'],
+      ['/hospital', 'get'],
+      ['/hospital', 'put'],
+      ['/hospital/public', 'get'],
+      ['/settings', 'get'],
+      ['/settings/{key}', 'put'],
+      ['/numbering-formats', 'get'],
+      ['/numbering-formats/{docType}', 'put'],
+    ];
+    const missing = expected.filter(([path, method]) => !doc.paths[path]?.[method]?.operationId);
+    expect(missing).toEqual([]);
+  });
+
   it('serves Swagger UI at /api/v1/docs outside production', async () => {
     const res = await request(app).get('/api/v1/docs/');
     expect(res.status).toBe(200);

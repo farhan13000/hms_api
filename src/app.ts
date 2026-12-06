@@ -12,6 +12,9 @@ import { requestId } from './middleware/requestId.js';
 import { authRouter } from './modules/auth/routes.js';
 import { filesRouter } from './modules/files/routes.js';
 import { healthRouter } from './modules/health/routes.js';
+import { mastersRouter } from './modules/masters/routes.js';
+import { numberingRouter } from './modules/numbering/routes.js';
+import { settingsRouter } from './modules/settings/routes.js';
 import { usersRouter } from './modules/users/routes.js';
 
 export const app = express();
@@ -33,6 +36,9 @@ api.use(healthRouter);
 api.use(filesRouter);
 api.use(authRouter);
 api.use(usersRouter);
+api.use(mastersRouter);
+api.use(settingsRouter);
+api.use(numberingRouter);
 
 api.get('/openapi.json', (_req, res) => {
   res.json(buildOpenApiDocument());
