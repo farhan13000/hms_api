@@ -57,7 +57,8 @@ Then:
 
 ```sh
 pnpm db:deploy      # apply migrations to the dev branch
-pnpm db:seed        # roles, permissions and the first admin (ADMIN_USERNAME / ADMIN_PASSWORD)
+pnpm db:seed        # roles, permissions, the first admin (ADMIN_USERNAME / ADMIN_PASSWORD), number series
+pnpm db:seed:demo   # optional, dev only: demo departments, doctors, rate list, payer types, hospital profile
 pnpm dev            # http://localhost:4000/api/v1/health → {"status":"ok","db":"ok",...}
                     # http://localhost:4000/api/v1/docs → Swagger UI (not in production)
 pnpm test           # resets the TEST branch, then runs the tests
@@ -74,7 +75,8 @@ pnpm test           # resets the TEST branch, then runs the tests
 | `pnpm test`                 | Vitest + Supertest on the Neon **test** branch (refuses any other branch)              |
 | `pnpm db:migrate`           | `prisma migrate dev`: create + apply a migration on dev. If it asks to reset dev: stop |
 | `pnpm db:deploy`            | apply pending migrations without creating new ones                                     |
-| `pnpm db:seed`              | roles, permissions, first admin (A03); demo data from A04                              |
+| `pnpm db:seed`              | roles, permissions, first admin, default number series; safe to run again              |
+| `pnpm db:seed:demo`         | dev only (refuses other branches): demo masters for a 100-bed hospital; safe to rerun  |
 | `pnpm db:studio`            | Prisma Studio on the dev branch                                                        |
 | `pnpm format`               | Prettier                                                                               |
 
@@ -97,3 +99,18 @@ sessionExpiresAt }` and sets the refresh cookie `hms_rt` (httpOnly, SameSite=Lax
   `/auth/change-password` and `/auth/logout-all` work (403 `PASSWORD_CHANGE_REQUIRED`).
 - To try token refresh by hand, set `ACCESS_TOKEN_TTL_SECONDS=60` in `.env` (ignored in production).
 - Try it in Swagger UI (`/api/v1/docs`): log in, copy `accessToken`, click **Authorize**.
+
+## Masters, settings and numbering (A04)
+
+- `/api/v1/masters/{departments,doctors,services,service-categories,payer-types}`: list (`search`, `active`, `page`,
+  `pageSize`; needs `admin.masters.view`), create / `PATCH /:id` / `POST /:id/deactivate` / `POST /:id/activate`
+  (needs `admin.masters.manage`). Nothing is deleted. Codes are upper-cased and unique (409 `CODE_EXISTS`).
+- `GET .../options`: the pickers for other screens. Active items only (doctors also need an active department), any
+  signed-in user.
+- Money is paise (`consultationFee`, `followUpFee`, `rate`); GST is basis points (`gstRateBp`: 1800 = 18 %).
+- `GET /api/v1/hospital/public` (no sign-in, name only, for the login page); `GET /hospital` (signed in);
+  `PUT /hospital` (`admin.settings.manage`). The logo is only a file key for now.
+- `GET /api/v1/settings`, `PUT /settings/:key` with `{ "value": ... }`: each key has its own rule and default
+  (`src/modules/settings/catalog.ts`).
+- `GET /api/v1/numbering-formats`, `PUT /numbering-formats/:docType` with `{ prefix, padding }`: changes the format
+  for the current financial year and previews the next number; the count never moves back.

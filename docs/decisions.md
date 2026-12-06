@@ -108,3 +108,25 @@ endpoint differs from the one in `.env`. dev and test were created without an ex
 - Problems may carry extra RFC 7807 members (`AppError` `extensions`), listed in `ProblemSchema`. They are merged
   before the standard members, so they can never change `code` or `status`. First use: `ACCOUNT_LOCKED` sends
   `lockedUntil` (ISO time), so the web app can show the unlock time in Hindi as well as English.
+
+## 2026-12-07 · A04 masters, settings, numbering formats
+
+- **Permissions**: new `admin.masters.view` (MANAGEMENT, ACCOUNTS) for the master lists; `admin.masters.manage` for
+  writes; `admin.settings.manage` for the hospital profile, settings and number formats. Picker endpoints
+  (`/options`) need only a signed-in user, because registration, OPD and billing screens all use them.
+- **No deletes**: masters are deactivated, never deleted (bills and visits will point at them). Pickers hide
+  inactive rows; doctor pickers also hide doctors whose department is inactive.
+- **Codes** are upper-cased before checking (`gen-med` = `GEN-MED`); a race on the unique index returns the same 409.
+- **Doctor ↔ user link** is optional and stored without a foreign key (masters must not reach into auth tables);
+  the service checks the user exists through the users service, and one user links to one doctor at most.
+- **Hospital profile** is a single row (CHECK `id = 1`). `/hospital/public` returns only the name, for the login page.
+  The logo is a file key only; the upload comes with the storage work.
+- **Settings catalog** in code (`src/modules/settings/catalog.ts`): every key has a Zod rule and a default, checked
+  on write and on read, so a bad row can never reach billing. Unknown keys are 404. OPD tokens are counted daily per
+  doctor (the counter comes in A06); only the format and reset time are settings.
+- **GST defaults** in the demo rate list: healthcare services 0 % (exempt), a few non-clinical extras (TV, attendant
+  bed, cosmetic procedures) 18 %. To be confirmed with the hospital's CA (open question).
+- **Number formats**: changing prefix or padding applies to the current financial year and keeps the count.
+  `pnpm db:seed` creates a series for every document type that has none.
+- **Demo data** (`pnpm db:seed:demo`) refuses to run unless `DB_BRANCH=dev`; it upserts by code and creates the
+  hospital profile only if there is none.
