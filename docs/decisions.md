@@ -130,3 +130,15 @@ endpoint differs from the one in `.env`. dev and test were created without an ex
   `pnpm db:seed` creates a series for every document type that has none.
 - **Demo data** (`pnpm db:seed:demo`) refuses to run unless `DB_BRANCH=dev`; it upserts by code and creates the
   hospital profile only if there is none.
+
+## 2026-12-07 · G1 platform gate (v0.1.0)
+
+- **Fresh clone installs without `.env`**: `prisma.config.ts` reads `process.env.DIRECT_URL` instead of
+  `env('DIRECT_URL')`. `env()` throws when the variable is missing, and `pnpm install` runs `prisma generate`
+  (no database needed) before anyone has made `.env`. Migrate and seed still stop without a URL.
+- **Long test files refresh their tokens**: on a slow Neon hour `masters.test.ts` took 22 minutes and every test
+  after the 15-minute access token got 401. `keepFresh()` (test/auth-helpers.ts), called in `beforeEach`, refreshes
+  sessions older than 10 minutes through `POST /auth/refresh`, the same way the web app does.
+- **Dropped Neon connections hang requests**: during the gate a dead pooled connection held one request for
+  4 minutes before "Connection terminated unexpectedly". A client-side query / connection time limit on the Neon
+  pool is deferred to D01 (developer's choice), where pool settings are tuned for the real host.
