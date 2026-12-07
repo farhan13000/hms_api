@@ -244,16 +244,19 @@ function registerMaster(o: {
   listQuery: z.ZodObject;
   optionsQuery: z.ZodObject;
   id: string;
+  /** Plural forms where adding "s" is wrong (category → categories). */
+  plural?: { id: string; noun: string };
 }) {
   const tags = [o.tag];
+  const many = o.plural ?? { id: `${o.id}s`, noun: `${o.noun}s` };
   const writeErrors = problemResponses(401, 403, 404, 409, 422);
   registry.registerPath({
     method: 'get',
     path: o.path,
-    operationId: `list${o.id}s`,
+    operationId: `list${many.id}`,
     tags,
     security,
-    summary: `List ${o.noun}s, active and inactive (admin.masters.view)`,
+    summary: `List ${many.noun}, active and inactive (admin.masters.view)`,
     request: { query: o.listQuery },
     responses: { 200: { description: 'One page', ...json(pageOf(o.item)) }, ...problemResponses(401, 403) },
   });
@@ -263,7 +266,7 @@ function registerMaster(o: {
     operationId: `list${o.id}Options`,
     tags,
     security,
-    summary: `Active ${o.noun}s for pickers (any signed-in user)`,
+    summary: `Active ${many.noun} for pickers (any signed-in user)`,
     request: { query: o.optionsQuery },
     responses: { 200: { description: 'Active items', ...json(z.array(o.option)) }, ...problemResponses(401) },
   });
@@ -330,6 +333,7 @@ registerMaster({
   tag: 'masters: services',
   noun: 'service category',
   id: 'ServiceCategory',
+  plural: { id: 'ServiceCategories', noun: 'service categories' },
   item: ServiceCategory.item,
   option: ServiceCategory.option,
   create: ServiceCategory.create,

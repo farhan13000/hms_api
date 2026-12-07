@@ -47,6 +47,9 @@ describe('OpenAPI', () => {
     ];
     const missing = expected.filter(([path, method]) => !doc.paths[path]?.[method]?.operationId);
     expect(missing).toEqual([]);
+    // Plural operation names become hook names in hms-web (useListServiceCategories).
+    expect(doc.paths['/masters/service-categories']?.get?.operationId).toBe('listServiceCategories');
+    expect(doc.paths['/masters/departments']?.get?.operationId).toBe('listDepartments');
   });
 
   it('serves Swagger UI at /api/v1/docs outside production', async () => {
