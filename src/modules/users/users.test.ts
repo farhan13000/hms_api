@@ -1,7 +1,14 @@
 import { Router } from 'express';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createTestUser, ensureAuthSeed, loginAs, newIp, type LoggedIn } from '../../../test/auth-helpers.js';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import {
+  createTestUser,
+  ensureAuthSeed,
+  keepFresh,
+  loginAs,
+  newIp,
+  type LoggedIn,
+} from '../../../test/auth-helpers.js';
 import { bodyOf, makeApp, problemOf } from '../../../test/make-app.js';
 import { newId } from '../../lib/ids.js';
 import { prisma } from '../../lib/prisma.js';
@@ -27,6 +34,8 @@ beforeAll(async () => {
   const u = await createTestUser({ roles: ['ADMIN'] });
   admin = { ...(await loginAs(app, u)), id: u.id };
 });
+// Slow Neon runs can outlast the 15-minute access token (see keepFresh).
+beforeEach(() => keepFresh(app, admin));
 afterAll(async () => {
   await prisma.$disconnect();
 });
