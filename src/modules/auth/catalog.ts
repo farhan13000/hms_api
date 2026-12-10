@@ -53,10 +53,14 @@ export const PERMISSIONS = [
     edit_sensitive: "Change a patient's name, gender or date of birth (with a reason)",
   }),
   ...P('opd', {
-    view: 'View OPD visits',
-    register: 'Register OPD visits',
-    'token.manage': 'Manage OPD tokens',
+    view: 'View OPD appointments, visits and free slots',
+    register: 'Book, reschedule, cancel and check in appointments; register walk-in visits',
+    'token.manage': 'Close the OPD day (left-over bookings and waiting visits become no-shows)',
     'queue.view': 'View doctor queues',
+    'queue.call': 'Call the next patient in a doctor queue',
+    consult: 'Start and complete OPD consultations',
+    'schedule.manage': 'Manage doctor OPD schedules, leave and extra sessions',
+    'display.manage': 'Manage waiting-area token display devices',
   }),
   ...P('ipd', {
     view: 'View admissions',
@@ -160,6 +164,8 @@ const DOCTOR = [
   'patient.view',
   'opd.view',
   'opd.queue.view',
+  'opd.queue.call',
+  'opd.consult',
   'ipd.view',
   'emr.*',
   'nursing.view',
@@ -174,6 +180,9 @@ const DOCTOR = [
 ];
 const NURSE = [
   'patient.view',
+  'opd.view',
+  'opd.queue.view',
+  'opd.queue.call',
   'ipd.view',
   'emr.view',
   'nursing.*',
@@ -191,7 +200,12 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<Exclude<RoleCode, 'ADMIN'>, string
     'patient.view',
     'patient.create',
     'patient.edit',
-    'opd.*',
+    // not opd.queue.call / opd.consult / opd.schedule.manage: front office books and checks in, the doctor's
+    // side runs the queue, schedules are set by the administrator (A06)
+    'opd.view',
+    'opd.register',
+    'opd.token.manage',
+    'opd.queue.view',
     'ipd.view',
     'billing.view',
     'er.view',

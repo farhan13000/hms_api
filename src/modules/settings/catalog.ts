@@ -26,6 +26,29 @@ export const SETTINGS = {
     default: { prefix: 'T', padding: 3 },
     description: 'OPD token look, e.g. T-007 (prefix, digits); tokens count per doctor per day',
   }),
+  'opd.lateGraceMinutes': define({
+    schema: z.number().int().min(0).max(120),
+    default: 15,
+    description:
+      'An appointment patient arriving more than this many minutes after the slot time queues like a walk-in',
+  }),
+  'opd.priorityCreditMinutes': define({
+    schema: z.number().int().min(0).max(120),
+    default: 15,
+    description:
+      'Queue credit for 60+, under 5, pregnant and divyang patients, in minutes (never more than 5 places ahead)',
+  }),
+  'opd.emergencyCreditMinutes': define({
+    schema: z.number().int().min(0).max(240),
+    default: 20,
+    description:
+      'Queue credit for an urgent / emergency OPD patient, in minutes (never more than 5 places ahead)',
+  }),
+  'opd.bookingWindowDays': define({
+    schema: z.number().int().min(0).max(365),
+    default: 30,
+    description: 'Appointments can be booked from today up to this many days ahead',
+  }),
   'billing.cashPaymentLimitPaise': define({
     schema: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
     default: 19_999_900,
