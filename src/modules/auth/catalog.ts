@@ -50,6 +50,7 @@ export const PERMISSIONS = [
     create: 'Register patients',
     edit: 'Edit patient details',
     merge: 'Merge duplicate patients',
+    edit_sensitive: "Change a patient's name, gender or date of birth (with a reason)",
   }),
   ...P('opd', {
     view: 'View OPD visits',

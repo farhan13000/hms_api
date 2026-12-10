@@ -26,6 +26,22 @@ export const ProblemSchema = registry.register(
         .string()
         .openapi({ format: 'date-time', description: 'ACCOUNT_LOCKED only: when sign-in is possible again' })
         .optional(),
+      candidates: z
+        .array(
+          z.object({
+            patientId: z.string(),
+            uhid: z.string(),
+            fullName: z.string(),
+            score: z.number().int(),
+            matched: z.array(z.string()),
+          }),
+        )
+        .openapi({ description: 'DUPLICATE_SUSPECTED only: the strong matches (score 85+)' })
+        .optional(),
+      survivor: z
+        .object({ id: z.string(), uhid: z.string() })
+        .openapi({ description: 'PATIENT_MERGED only: the record this one was merged into' })
+        .optional(),
     })
     .openapi({ description: 'RFC 7807 problem details' }),
 );

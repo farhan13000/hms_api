@@ -52,6 +52,23 @@ describe('OpenAPI', () => {
     expect(doc.paths['/masters/departments']?.get?.operationId).toBe('listDepartments');
   });
 
+  it('lists the A05 patient endpoints', async () => {
+    const doc = bodyOf<Doc>(await request(app).get('/api/v1/openapi.json'));
+    const expected: [string, string, string][] = [
+      ['/patients/search', 'get', 'searchPatients'],
+      ['/patients', 'post', 'createPatient'],
+      ['/patients/duplicate-check', 'post', 'checkPatientDuplicates'],
+      ['/patients/{id}', 'get', 'getPatient'],
+      ['/patients/{id}', 'patch', 'updatePatient'],
+      ['/patients/{id}/merge', 'post', 'mergePatients'],
+      ['/patients/{id}/card', 'get', 'getPatientCard'],
+      ['/patients/{id}/alerts', 'post', 'addPatientAlert'],
+      ['/patients/{id}/alerts/{alertId}/deactivate', 'post', 'deactivatePatientAlert'],
+    ];
+    const wrong = expected.filter(([path, method, id]) => doc.paths[path]?.[method]?.operationId !== id);
+    expect(wrong).toEqual([]);
+  });
+
   it('serves Swagger UI at /api/v1/docs outside production', async () => {
     const res = await request(app).get('/api/v1/docs/');
     expect(res.status).toBe(200);
