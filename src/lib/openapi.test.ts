@@ -69,6 +69,41 @@ describe('OpenAPI', () => {
     expect(wrong).toEqual([]);
   });
 
+  it('lists the A06 OPD endpoints, the display one with its own device token', async () => {
+    const doc = bodyOf<Doc>(await request(app).get('/api/v1/openapi.json'));
+    const expected: [string, string, string][] = [
+      ['/opd/schedules', 'get', 'listOpdSchedules'],
+      ['/opd/schedules', 'post', 'createOpdSchedule'],
+      ['/opd/schedules/{id}', 'patch', 'updateOpdSchedule'],
+      ['/opd/schedules/{id}/deactivate', 'post', 'deactivateOpdSchedule'],
+      ['/opd/schedule-exceptions', 'get', 'listOpdScheduleExceptions'],
+      ['/opd/schedule-exceptions', 'post', 'createOpdScheduleException'],
+      ['/opd/schedule-exceptions/{id}/deactivate', 'post', 'deactivateOpdScheduleException'],
+      ['/opd/doctors/{doctorId}/slots', 'get', 'getOpdSlots'],
+      ['/opd/appointments', 'get', 'listOpdAppointments'],
+      ['/opd/appointments', 'post', 'bookOpdAppointment'],
+      ['/opd/appointments/{id}', 'get', 'getOpdAppointment'],
+      ['/opd/appointments/{id}', 'patch', 'rescheduleOpdAppointment'],
+      ['/opd/appointments/{id}/cancel', 'post', 'cancelOpdAppointment'],
+      ['/opd/appointments/{id}/check-in', 'post', 'checkInOpdAppointment'],
+      ['/opd/visits/walk-in', 'post', 'createOpdWalkIn'],
+      ['/opd/visits/{id}', 'get', 'getOpdVisit'],
+      ['/opd/queues/{doctorId}', 'get', 'getOpdQueue'],
+      ['/opd/queues/{doctorId}/call-next', 'post', 'callNextOpdPatient'],
+      ['/opd/visits/{id}/start', 'post', 'startOpdConsult'],
+      ['/opd/visits/{id}/complete', 'post', 'completeOpdConsult'],
+      ['/opd/day-end', 'post', 'runOpdDayEnd'],
+      ['/opd/display', 'get', 'getOpdDisplay'],
+      ['/opd/display-devices', 'get', 'listOpdDisplayDevices'],
+      ['/opd/display-devices', 'post', 'createOpdDisplayDevice'],
+      ['/opd/display-devices/{id}/deactivate', 'post', 'deactivateOpdDisplayDevice'],
+    ];
+    const wrong = expected.filter(([path, method, id]) => doc.paths[path]?.[method]?.operationId !== id);
+    expect(wrong).toEqual([]);
+    const display = doc.paths['/opd/display']?.get as { security?: unknown } | undefined;
+    expect(display?.security).toEqual([{ displayToken: [] }]);
+  });
+
   it('serves Swagger UI at /api/v1/docs outside production', async () => {
     const res = await request(app).get('/api/v1/docs/');
     expect(res.status).toBe(200);

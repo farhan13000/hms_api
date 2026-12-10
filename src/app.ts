@@ -14,6 +14,7 @@ import { filesRouter } from './modules/files/routes.js';
 import { healthRouter } from './modules/health/routes.js';
 import { mastersRouter } from './modules/masters/routes.js';
 import { numberingRouter } from './modules/numbering/routes.js';
+import { opdRouter } from './modules/opd/routes.js';
 import { patientRouter } from './modules/patient/routes.js';
 import { settingsRouter } from './modules/settings/routes.js';
 import { usersRouter } from './modules/users/routes.js';
@@ -41,6 +42,7 @@ api.use(mastersRouter);
 api.use(settingsRouter);
 api.use(numberingRouter);
 api.use(patientRouter);
+api.use(opdRouter);
 
 api.get('/openapi.json', (_req, res) => {
   res.json(buildOpenApiDocument());

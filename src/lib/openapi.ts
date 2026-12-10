@@ -42,6 +42,14 @@ export const ProblemSchema = registry.register(
         .object({ id: z.string(), uhid: z.string() })
         .openapi({ description: 'PATIENT_MERGED only: the record this one was merged into' })
         .optional(),
+      nextFree: z
+        .array(z.string())
+        .openapi({ description: 'SLOT_TAKEN only: the next free slot times that day ("HH:MM")' })
+        .optional(),
+      appointmentId: z
+        .string()
+        .openapi({ description: 'APPOINTMENT_EXISTS only: the booking to check in instead' })
+        .optional(),
     })
     .openapi({ description: 'RFC 7807 problem details' }),
 );
