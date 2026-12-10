@@ -142,3 +142,28 @@ endpoint differs from the one in `.env`. dev and test were created without an ex
 - **Dropped Neon connections hang requests**: during the gate a dead pooled connection held one request for
   4 minutes before "Connection terminated unexpectedly". A client-side query / connection time limit on the Neon
   pool is deferred to D01 (developer's choice), where pool settings are tuned for the real host.
+
+## 2026-12-10 · A05 patient registration
+
+- **UHID** = the platform number (`UHID/2026-27/000123`, gapless per financial year, from `lib/numbering`) + `-` +
+  a Luhn check digit over the digits of the number. Search accepts the UHID with or without the check digit; a wrong
+  check digit finds nothing, so a typing mistake never opens the wrong patient.
+- **Sensitive fields** (first / middle / last name, gender, DOB): a PATCH that changes them is 422 `SENSITIVE_FIELD`
+  unless the user has the new permission `patient.edit_sensitive` (ADMIN for now) and gives a reason; the reason and
+  the changed fields go to the audit row. Replacing an estimated DOB with a real one is a normal edit (spec edge case).
+  The spec's change-request / approval workflow comes later.
+- **Duplicate search** uses `pg_trgm` on a lower-case `search_name` column (GIN index): candidates with
+  `similarity ≥ 0.3` (the `%` operator default) or the same mobile, then scored in code with the spec's weights.
+  Name search uses `word_similarity ≥ 0.4` so part of a name matches. Mobile alone never blocks (families share phones).
+- **Two counters registering the same person at once**: `pg_advisory_xact_lock` on the mobile inside the create
+  transaction, then the duplicate check; the second counter sees the first patient and gets the duplicate warning.
+- **Idempotency stores only 2xx responses**: a 409 / 422 would otherwise be replayed for the same key, so the
+  duplicate override (same Idempotency-Key, corrected body) could never succeed. Applies to every route using it.
+- **Merge, simplified**: one ADMIN action with a reason (no MRD approval step yet). The loser becomes `MERGED` with
+  `mergedIntoId`; records merged into it earlier are re-pointed; alerts move to the survivor; `patient_merges` keeps a
+  snapshot of both for a later unmerge. Other modules' records move when those modules exist (they will look up the
+  survivor).
+- **PDFs**: pdfmake with the built-in Helvetica font only; URL and local file access are switched off except the
+  standard font names. Helvetica has no ₹ glyph, so PDFs write money as "Rs.".
+- **Mobile** is required in A05 and stored as plain 10 digits; encryption at rest and "no mobile, with a reason" are
+  open questions.

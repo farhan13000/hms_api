@@ -114,3 +114,20 @@ sessionExpiresAt }` and sets the refresh cookie `hms_rt` (httpOnly, SameSite=Lax
   (`src/modules/settings/catalog.ts`).
 - `GET /api/v1/numbering-formats`, `PUT /numbering-formats/:docType` with `{ prefix, padding }`: changes the format
   for the current financial year and previews the next number; the count never moves back.
+
+## Patients (A05)
+
+- `POST /api/v1/patients` (needs `patient.create` and an `Idempotency-Key` header): `mode` `QUICK` (default: name,
+  gender, DOB or `ageYears`, mobile, category) or `FULL` (address required). Age only gives an estimated DOB of 1 July.
+  Under 18 needs a guardian. The UHID looks like `UHID/2026-27/000123-6`; the last digit is a Luhn check digit.
+- A strong duplicate (score ≥ 85) is 409 `DUPLICATE_SUSPECTED` with `candidates`; send the same request again with
+  `duplicateOverride: { reason }` to register anyway. `POST /patients/duplicate-check` scores candidates while typing.
+- `GET /patients/search?q=`: mobile (family list), UHID (with or without the check digit), or part of a name
+  (`pg_trgm`, tolerates spelling mistakes). Results show the mobile masked.
+- `PATCH /patients/:id` needs the `version` you read (409 `VERSION_CONFLICT` if stale). Name, gender and DOB need
+  `patient.edit_sensitive` and a `reason` (422 `SENSITIVE_FIELD` otherwise).
+- `POST /patients/:id/merge` (`patient.merge`) with `{ otherPatientId, reason, survivorId? }`: the older record
+  survives by default; opening the merged one gives 409 `PATIENT_MERGED` with the `survivor`.
+- `GET /patients/:id/card`: the patient card as a PDF (QR = UHID). Alerts: `POST /patients/:id/alerts`,
+  `POST /patients/:id/alerts/:alertId/deactivate`.
+- Spec coverage: `docs/checklists/M01.md`.
