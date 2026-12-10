@@ -27,7 +27,9 @@ const isUniqueViolation = (err: unknown) =>
  *   the handler does NOT run again, so nothing is charged twice
  * - same key + different body: 409 IDEMPOTENCY_KEY_REUSED
  * - same key while the first request is still running: 409 IDEMPOTENCY_KEY_IN_PROGRESS
- * - 5xx responses are not stored, so the client may retry with the same key
+ * - only successful (2xx) responses are stored. A 4xx (a validation error, 409 DUPLICATE_SUSPECTED) or 5xx
+ *   releases the key, so the counter can fix the form, or confirm a warning, and send again with the same key
+ *   (the body then differs, which a stored error would refuse as IDEMPOTENCY_KEY_REUSED)
  * Keys are per user (A03); before auth exists every caller is "anonymous".
  */
 export function idempotency(options: { required?: boolean } = { required: true }): RequestHandler {
@@ -90,7 +92,7 @@ export function idempotency(options: { required?: boolean } = { required: true }
     };
     res.on('finish', () => {
       const done =
-        res.statusCode >= 500
+        res.statusCode < 200 || res.statusCode >= 300
           ? prisma.idempotencyKey.delete({ where: { id: entryId } })
           : prisma.idempotencyKey.update({
               where: { id: entryId },

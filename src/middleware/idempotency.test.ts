@@ -27,6 +27,15 @@ router.post('/slow', idempotency(), async (_req, res) => {
 router.post('/fails', idempotency(), () => {
   throw new Error('downstream failure');
 });
+// Refuses the first attempt (like 409 DUPLICATE_SUSPECTED), accepts a body that confirms.
+router.post('/confirm', idempotency(), (req, res) => {
+  if (!(req.body as { confirmed?: boolean }).confirmed) {
+    res.status(409).json({ code: 'DUPLICATE_SUSPECTED' });
+    return;
+  }
+  calls += 1;
+  res.status(201).json({ created: calls });
+});
 router.post('/optional', idempotency({ required: false }), (_req, res) => {
   res.json({ ok: true });
 });
@@ -119,6 +128,27 @@ describe('idempotency (Neon test branch)', () => {
       await new Promise((r) => setTimeout(r, 100));
     }
     expect(await prisma.idempotencyKey.count({ where: { key } })).toBe(0);
+  });
+
+  it('does not store 4xx responses: the same key works again with a corrected body', async () => {
+    const key = newId();
+    const refused = await request(app).post('/confirm').set('Idempotency-Key', key).send({});
+    expect(refused.status).toBe(409);
+    for (let i = 0; i < 30 && (await prisma.idempotencyKey.count({ where: { key } })) > 0; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    expect(await prisma.idempotencyKey.count({ where: { key } })).toBe(0);
+
+    const confirmed = await request(app)
+      .post('/confirm')
+      .set('Idempotency-Key', key)
+      .send({ confirmed: true });
+    expect(confirmed.status).toBe(201);
+    await waitForStored(key);
+    const replay = await request(app).post('/confirm').set('Idempotency-Key', key).send({ confirmed: true });
+    expect(replay.status).toBe(201);
+    expect(replay.headers['idempotent-replayed']).toBe('true');
+    expect(calls).toBe(1);
   });
 
   it('requires a valid key on opted-in routes, unless optional', async () => {
