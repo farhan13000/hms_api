@@ -44,3 +44,43 @@ export function financialYear(date: Date = new Date()): FinancialYear {
     end: fromZonedTime(`${startYear + 1}-04-01T00:00:00`, IST),
   };
 }
+
+// ---- calendar dates and times of day in IST (OPD schedules, appointments) -----------------------------------------
+// A calendar date travels as "YYYY-MM-DD" (Postgres DATE); a time of day as minutes after midnight IST (600 = 10:00).
+
+/** The IST calendar date of an instant, "YYYY-MM-DD". */
+export const dateIST = (date: Date = new Date()): string => formatIST(date, 'yyyy-MM-dd');
+
+/** Minutes after midnight IST of an instant (10:30 IST → 630). */
+export function minuteOfDayIST(date: Date): number {
+  const [h, m] = formatIST(date, 'HH:mm').split(':').map(Number);
+  return h! * 60 + m!;
+}
+
+/** The instant of a calendar date + minutes after midnight IST. */
+export const istInstant = (date: string, minute: number): Date =>
+  fromZonedTime(`${date}T${minuteToHHMM(minute)}:00`, IST);
+
+/** "YYYY-MM-DD" plus n days (n may be negative). */
+export function addDays(date: string, n: number): string {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+/** ISO weekday of a calendar date: 1 = Monday ... 7 = Sunday. */
+export const isoWeekday = (date: string): number => new Date(`${date}T00:00:00Z`).getUTCDay() || 7;
+
+/** A Postgres DATE column comes back as midnight UTC: "YYYY-MM-DD". */
+export const dbDateToString = (d: Date): string => d.toISOString().slice(0, 10);
+/** "YYYY-MM-DD" → the Date Prisma writes to a DATE column. */
+export const stringToDbDate = (date: string): Date => new Date(`${date}T00:00:00Z`);
+
+/** 630 → "10:30" */
+export const minuteToHHMM = (minute: number): string =>
+  `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
+/** "10:30" → 630 ("24:00" → 1440, for the end of a session at midnight). */
+export function hhmmToMinute(hhmm: string): number {
+  const [h, m] = hhmm.split(':').map(Number);
+  return h! * 60 + m!;
+}

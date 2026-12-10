@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { financialYear, formatDateIST, formatDateTimeIST } from './time.js';
+import {
+  addDays,
+  dateIST,
+  financialYear,
+  formatDateIST,
+  formatDateTimeIST,
+  hhmmToMinute,
+  isoWeekday,
+  istInstant,
+  minuteOfDayIST,
+  minuteToHHMM,
+} from './time.js';
 
 describe('time: IST formatting', () => {
   it('shows UTC instants in IST (UTC+05:30)', () => {
@@ -28,5 +39,30 @@ describe('time: financial year (April to March, IST)', () => {
     expect(fy.startYear).toBe(2026);
     expect(fy.start.toISOString()).toBe('2026-03-31T18:30:00.000Z');
     expect(fy.end.toISOString()).toBe('2027-03-31T18:30:00.000Z');
+  });
+});
+
+describe('time: IST dates and times of day', () => {
+  it('reads the IST date and minute of an instant', () => {
+    const late = new Date('2027-01-04T19:00:00Z'); // 05-01-2027 00:30 IST
+    expect(dateIST(late)).toBe('2027-01-05');
+    expect(minuteOfDayIST(late)).toBe(30);
+  });
+
+  it('turns a date + time of day in IST back into an instant', () => {
+    expect(istInstant('2027-01-05', 630).toISOString()).toBe('2027-01-05T05:00:00.000Z');
+  });
+
+  it('adds days across months and years, and knows the ISO weekday', () => {
+    expect(addDays('2026-12-31', 1)).toBe('2027-01-01');
+    expect(addDays('2027-03-01', -1)).toBe('2027-02-28');
+    expect(isoWeekday('2027-01-04')).toBe(1); // Monday
+    expect(isoWeekday('2027-01-10')).toBe(7); // Sunday
+  });
+
+  it('converts HH:MM and minutes both ways', () => {
+    expect(minuteToHHMM(605)).toBe('10:05');
+    expect(hhmmToMinute('10:05')).toBe(605);
+    expect(hhmmToMinute('24:00')).toBe(1440);
   });
 });
