@@ -14,13 +14,10 @@ import { newId } from '../../lib/ids.js';
 import { prisma } from '../../lib/prisma.js';
 import { addDays, dateIST, istInstant, isoWeekday, stringToDbDate } from '../../lib/time.js';
 import { authRouter } from '../auth/routes.js';
-import { ensureDefaultSeries } from '../numbering/service.js';
-import { patientRouter } from '../patient/routes.js';
 import { opdRouter } from './routes.js';
 
 const router = Router();
 router.use(authRouter);
-router.use(patientRouter);
 router.use(opdRouter);
 const app = makeApp(router);
 
@@ -66,8 +63,10 @@ let cashier: LoggedIn;
 let departmentId: string;
 const as = (s: { accessToken: string }) => ({ Authorization: `Bearer ${s.accessToken}` });
 
-const today = () => dateIST();
-const tomorrow = () => addDays(dateIST(), 1);
+// Fixed at the start of each test, so a test running across midnight IST does not mix two dates.
+let todayDate = dateIST();
+const today = () => todayDate;
+const tomorrow = () => addDays(todayDate, 1);
 
 const get = (path: string, who: LoggedIn = reception) => request(app).get(path).set(as(who));
 const post = (path: string, body: object = {}, who: LoggedIn = reception) =>
@@ -82,28 +81,26 @@ function ok<T>(res: request.Response, status = 200): T {
 const mobile = () => `9${String(randomInt(1e9)).padStart(9, '0')}`;
 const letters = (n: number) =>
   Array.from({ length: n }, () => String.fromCharCode(97 + randomInt(26))).join('');
-/** A registered patient (through the patient API); adults by default. */
-async function newPatient(dateOfBirth = '1990-05-01') {
-  const res = await post('/patients', {
-    firstName: 'Opd',
-    lastName: `Test${letters(8)}`,
-    gender: 'F',
-    dateOfBirth,
-    relativeName: 'Ram Lal',
-    relativeType: 'FATHER',
-    mobile: mobile(),
-  });
-  return ok<{ id: string; fullName: string; uhid: string }>(res, 201);
-}
 /**
- * Several patients, registered one after another: registrations take turns on the UHID number anyway, and at once
- * they can outlast the 10 s transaction limit on a slow Neon hour. (The tests then act on them all at once.)
+ * A patient written straight to the table (adults by default). Registration itself is tested in patient.test.ts;
+ * here it would only add a slow transaction (duplicate search, UHID lock) to every test on a slow Neon hour.
  */
-async function patientsOneByOne(n: number) {
-  const out = [];
-  for (let i = 0; i < n; i++) out.push(await newPatient());
-  return out;
+async function newPatient(dateOfBirth = '1990-05-01') {
+  const lastName = `Test${letters(8)}`;
+  const row = await prisma.patientPatient.create({
+    data: {
+      uhid: `TEST/OPD/${newId()}`,
+      firstName: 'Opd',
+      lastName,
+      searchName: `opd ${lastName.toLowerCase()}`,
+      gender: 'F',
+      dateOfBirth: stringToDbDate(dateOfBirth),
+      mobile: mobile(),
+    },
+  });
+  return { id: row.id, uhid: row.uhid, fullName: `Opd ${lastName}` };
 }
+const newPatients = (n: number) => Promise.all(Array.from({ length: n }, () => newPatient()));
 /** A doctor of its own, so slots, tokens and queues of different tests never mix. */
 async function newDoctor(o: { followUpDays?: number } = {}) {
   return prisma.mastersDoctor.create({
@@ -158,7 +155,6 @@ const walkIn = (patientId: string, doctorId: string, priorityFlags: string[] = [
 
 beforeAll(async () => {
   await ensureAuthSeed();
-  await prisma.$transaction((tx) => ensureDefaultSeries(tx));
   const dep = await prisma.mastersDepartment.create({
     data: { code: `OPD${randomInt(1e9)}`, name: 'OPD test department', type: 'CLINICAL' },
   });
@@ -169,7 +165,10 @@ beforeAll(async () => {
   nurse = await loginAs(app, await createTestUser({ roles: ['NURSE'] }));
   cashier = await loginAs(app, await createTestUser({ roles: ['CASHIER'] }));
 });
-beforeEach(() => keepFresh(app, admin, reception, doctorUser, nurse, cashier));
+beforeEach(async () => {
+  todayDate = dateIST();
+  await keepFresh(app, admin, reception, doctorUser, nurse, cashier);
+});
 afterAll(async () => {
   await prisma.$disconnect();
 });
@@ -366,7 +365,7 @@ describe('booking', () => {
   it('lets only one of several counters booking the same slot at once win (no double booking)', async () => {
     const d = await newDoctor();
     await weekly(d.id, tomorrow());
-    const patients = await patientsOneByOne(5);
+    const patients = await newPatients(5);
     const results = await Promise.all(patients.map((p) => book(p.id, d.id, '10:45')));
     expect(results.map((r) => r.status).sort()).toEqual([201, 409, 409, 409, 409]);
     expect(await prisma.opdAppointment.count({ where: { doctorId: d.id, status: 'BOOKED' } })).toBe(1);
@@ -493,7 +492,7 @@ describe('check-in and tokens', () => {
 
   it('gives unique, sequential tokens when many check in at the same moment', async () => {
     const d = await newDoctor();
-    const patients = await patientsOneByOne(8);
+    const patients = await newPatients(8);
     const results = await Promise.all(patients.map((p) => walkIn(p.id, d.id)));
     const tokens = results.map((r) => ok<Visit>(r, 201).tokenNo).sort((a, b) => a - b);
     expect(tokens).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
