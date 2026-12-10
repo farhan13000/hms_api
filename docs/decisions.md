@@ -167,3 +167,36 @@ endpoint differs from the one in `.env`. dev and test were created without an ex
   standard font names. Helvetica has no ₹ glyph, so PDFs write money as "Rs.".
 - **Mobile** is required in A05 and stored as plain 10 digits; encryption at rest and "no mobile, with a reason" are
   open questions.
+
+## 2026-12-10 · A06 OPD appointments and token queue
+
+- **No slot table**: slots are worked out on each request from the weekly sessions and that day's exceptions (the
+  spec's nightly slot generator is not needed at this size). Times are stored as minutes after midnight IST.
+- **No double booking, two layers**: a transaction lock per doctor + date (`pg_advisory_xact_lock`) makes bookings
+  of one doctor's day take turns, so the checks (slot free, patient not booked that day, session not full) see each
+  other; partial unique indexes (`status NOT IN ('CANCELLED','NO_SHOW')`) on doctor + date + slot and on patient +
+  doctor + date are the last line. They use Prisma's `partialIndexes` preview feature; the WHERE text in
+  schema.prisma is written exactly as Postgres stores it, or every `migrate dev` would re-create the indexes.
+- **Tokens**: one counter row per doctor per token day, raised with `INSERT … ON CONFLICT DO UPDATE … RETURNING`
+  inside the check-in transaction. The row lock makes same-doctor check-ins take turns (sequential, no repeats, a
+  failed check-in gives its number back). The token is taken last so the lock is held only for the insert. One
+  hospital-wide prefix (`opd.tokenFormat`), not a letter per room; the printed label is stored on the visit.
+- **Token day** starts at `opd.tokenResetTime` (IST): before that time it is still the previous day's OPD.
+- **Queue in Postgres, not Redis**: the spec's sorted-set queue is computed from `opd_visits` on each read
+  (`queueBaseAt` set at check-in; priority credit from settings; cap of 5 places in `queueOrder`). TVs poll
+  `GET /opd/display` (no WebSocket yet). Fine for one hospital; revisit if TC-20 load shows otherwise.
+- **Follow-up fee**: the patient's latest full-fee visit with the same doctor, not a no-show, within the doctor's
+  `followUpDays` → the doctor's `followUpFee` (may be ₹0), once per full-fee visit (unique `follow_up_of_visit_id`).
+  The spec's department-wide free days are an open question.
+- **Statuses**: wrong transitions answer 409 `INVALID_STATUS` (step wording; the spec says `INVALID_STATE`). Visit:
+  WAITING → CALLED → IN_CONSULT → COMPLETED, or NO_SHOW at day end; the appointment follows its visit.
+- **Merged / deceased patients**: merged → A05's 409 `PATIENT_MERGED` with the survivor (spec: 423); deceased or
+  inactive → 423 `PATIENT_BLOCKED`.
+- **Day end only for days that are over** (before today's token day), so it can never empty a running OPD.
+- **Permissions**: new `opd.queue.call` (DOCTOR, NURSE), `opd.consult` (DOCTOR), `opd.schedule.manage` and
+  `opd.display.manage` (ADMIN only). RECEPTIONIST now gets view / register / token.manage / queue.view instead of
+  `opd.*`. The seed only adds mappings, so existing databases keep working after `pnpm db:seed`.
+- **Display devices**: random 256-bit token shown once, stored as sha256, sent as `X-Display-Token`; last seen is
+  written at most once a minute.
+- **No appointment / visit numbers yet** (APT-…, OPD-…): the step does not ask; billing (A07) can add them through
+  `lib/numbering` if needed.

@@ -131,3 +131,26 @@ sessionExpiresAt }` and sets the refresh cookie `hms_rt` (httpOnly, SameSite=Lax
 - `GET /patients/:id/card`: the patient card as a PDF (QR = UHID). Alerts: `POST /patients/:id/alerts`,
   `POST /patients/:id/alerts/:alertId/deactivate`.
 - Spec coverage: `docs/checklists/M01.md`.
+
+## OPD: appointments, tokens and queue (A06)
+
+- **Schedules** (`opd.schedule.manage`, ADMIN): weekly sessions `POST /api/v1/opd/schedules` (weekday 1 = Monday,
+  `HH:MM` IST, slot 5–60 min, max patients, room). Overlapping sessions of a doctor, or one room at the same time,
+  are 409 `SCHEDULE_OVERLAP`. Leave (whole day or hours) and extra sessions: `POST /opd/schedule-exceptions`.
+- **Slots**: `GET /opd/doctors/:doctorId/slots?date=` builds the grid from the schedule and exceptions on request
+  (no slot table): FREE / BOOKED / BLOCKED (leave) / PAST / FULL.
+- **Appointments** (`opd.register`): book (`Idempotency-Key` required) → 409 `SLOT_TAKEN` with `nextFree`, 409
+  `DUPLICATE_APPOINTMENT`; reschedule (`PATCH`), cancel with a reason, check-in (`Idempotency-Key`) on the day.
+  Booking and cancelling queue an SMS.
+- **Visits**: check-in and walk-in (`POST /opd/visits/walk-in`) give a token per doctor per day (`T-007`, setting
+  `opd.tokenFormat`), restarting at `opd.tokenResetTime`. The fee is set at check-in: the doctor's follow-up fee
+  within their follow-up days after a full-fee visit (once), else the consultation fee; the reason is stored.
+- **Queue**: `GET /opd/queues/:doctorId` (slot time, late arrivals and walk-ins by check-in time, priority credit
+  for 60+ / under 5 / pregnant / divyang / emergency, never more than 5 places ahead); `POST …/call-next`
+  (`opd.queue.call`), `POST /opd/visits/:id/start` and `/complete` (`opd.consult`). A wrong step is 409 `INVALID_STATUS`.
+- **Day end**: `POST /opd/day-end` (`opd.token.manage`) marks a past day's left-over bookings and waiting visits
+  NO_SHOW (a scheduled job calls it from D01).
+- **TV display**: an admin adds a device (`POST /opd/display-devices`, `opd.display.manage`) and enters the token it
+  returns once on the TV; `GET /opd/display?doctorIds=a,b` with header `X-Display-Token` gives now serving + next 5
+  tokens per doctor (no names).
+- New permissions need `pnpm db:seed` once on an existing database. Spec coverage: `docs/checklists/M02.md`.
