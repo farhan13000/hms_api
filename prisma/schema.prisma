@@ -6,6 +6,8 @@ generator client {
   output              = "../src/generated/prisma"
   moduleFormat        = "esm"
   importFileExtension = "js"
+  /// partial unique indexes (A06: one active booking per slot / per patient per doctor per day)
+  previewFeatures     = ["partialIndexes"]
 }
 
 datasource db {
@@ -486,4 +488,202 @@ model PatientMerge {
   @@index([survivorId])
   @@index([mergedId])
   @@map("patient_merges")
+}
+
+// ---------------------------------------------------------------------------------------------
+// opd: M02 appointments, check-in, tokens and the doctor queue (A06). Doctors and patients belong to other modules:
+// their ids are checked through the masters and patient services, so there are no foreign keys to them.
+// Times of day are minutes after midnight IST (600 = 10:00); the API shows them as "HH:MM".
+// The partial-index WHERE clauses are written exactly as Postgres stores them ("status <> ALL (ARRAY[...])" for
+// "status NOT IN (...)"): Prisma compares the text, and any other spelling makes every migrate dev re-create them.
+// ---------------------------------------------------------------------------------------------
+
+enum OpdExceptionType {
+  LEAVE // no OPD: the whole day (no times) or a time range
+  EXTRA_SESSION // an extra session on that date, with its own times
+}
+
+enum OpdAppointmentType {
+  NEW
+  FOLLOW_UP
+}
+
+enum OpdAppointmentSource {
+  COUNTER
+  PHONE
+  WEBSITE
+}
+
+enum OpdAppointmentStatus {
+  BOOKED
+  CHECKED_IN
+  IN_CONSULT
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+enum OpdVisitStatus {
+  WAITING
+  CALLED
+  IN_CONSULT
+  COMPLETED
+  NO_SHOW
+}
+
+enum OpdPriorityFlag {
+  SENIOR // 60 or older (set from the age at check-in)
+  CHILD // under 5 (set from the age at check-in)
+  PREGNANT
+  DIVYANG
+  EMERGENCY
+}
+
+enum OpdFeeKind {
+  FULL
+  FOLLOW_UP
+}
+
+/// A doctor's weekly OPD session (spec D1), e.g. Monday 10:00-13:00, 10-minute slots, room R4.
+model OpdDoctorSchedule {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  doctorId    String   @map("doctor_id") @db.Uuid
+  /// 1 = Monday ... 7 = Sunday (ISO)
+  weekday     Int
+  startMinute Int      @map("start_minute")
+  endMinute   Int      @map("end_minute")
+  slotMinutes Int      @map("slot_minutes")
+  /// most appointments the session takes (walk-ins come on top)
+  maxPatients Int      @map("max_patients")
+  room        String?
+  isActive    Boolean  @default(true) @map("is_active")
+  createdById String?  @map("created_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([doctorId, weekday, isActive])
+  @@index([weekday, isActive])
+  @@map("opd_doctor_schedules")
+}
+
+/// Leave (whole day or a time range) or an extra session on one date.
+model OpdScheduleException {
+  id          String           @id @default(uuid(7)) @db.Uuid
+  doctorId    String           @map("doctor_id") @db.Uuid
+  date        DateTime         @db.Date
+  type        OpdExceptionType
+  /// null on a whole-day leave
+  startMinute Int?             @map("start_minute")
+  endMinute   Int?             @map("end_minute")
+  /// extra session only
+  slotMinutes Int?             @map("slot_minutes")
+  maxPatients Int?             @map("max_patients")
+  room        String?
+  reason      String
+  isActive    Boolean          @default(true) @map("is_active")
+  createdById String?          @map("created_by_id") @db.Uuid
+  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([doctorId, date, isActive])
+  @@map("opd_schedule_exceptions")
+}
+
+/// A booked slot (spec D2). Rescheduling changes the row; the audit log keeps the old date and time.
+model OpdAppointment {
+  id            String               @id @default(uuid(7)) @db.Uuid
+  patientId     String               @map("patient_id") @db.Uuid
+  doctorId      String               @map("doctor_id") @db.Uuid
+  date          DateTime             @db.Date
+  slotMinute    Int                  @map("slot_minute")
+  slotMinutes   Int                  @map("slot_minutes")
+  /// the slot's start as an instant (date + slot time in IST)
+  startsAt      DateTime             @map("starts_at") @db.Timestamptz(3)
+  room          String?
+  type          OpdAppointmentType   @default(NEW)
+  source        OpdAppointmentSource @default(COUNTER)
+  status        OpdAppointmentStatus @default(BOOKED)
+  cancelReason  String?              @map("cancel_reason")
+  cancelledAt   DateTime?            @map("cancelled_at") @db.Timestamptz(3)
+  cancelledById String?              @map("cancelled_by_id") @db.Uuid
+  bookedById    String?              @map("booked_by_id") @db.Uuid
+  visit         OpdVisit?
+  createdAt     DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  /// no double booking: one live booking per slot (cancelled and no-show free it)
+  @@unique([doctorId, date, slotMinute], map: "opd_appointments_slot_active_key", where: raw("status <> ALL (ARRAY['CANCELLED'::\"OpdAppointmentStatus\", 'NO_SHOW'::\"OpdAppointmentStatus\"])"))
+  /// spec BR-12: one live booking per patient per doctor per day
+  @@unique([patientId, doctorId, date], map: "opd_appointments_patient_day_active_key", where: raw("status <> ALL (ARRAY['CANCELLED'::\"OpdAppointmentStatus\", 'NO_SHOW'::\"OpdAppointmentStatus\"])"))
+  @@index([doctorId, date])
+  @@index([patientId, date])
+  @@index([date, status])
+  @@map("opd_appointments")
+}
+
+/// An OPD encounter with its token (spec D2): from check-in or a walk-in.
+model OpdVisit {
+  id                String            @id @default(uuid(7)) @db.Uuid
+  patientId         String            @map("patient_id") @db.Uuid
+  doctorId          String            @map("doctor_id") @db.Uuid
+  departmentId      String            @map("department_id") @db.Uuid
+  /// null for a walk-in
+  appointmentId     String?           @unique @map("appointment_id") @db.Uuid
+  appointment       OpdAppointment?   @relation(fields: [appointmentId], references: [id], onDelete: Restrict)
+  /// the token day (it starts at the setting opd.tokenResetTime)
+  visitDate         DateTime          @map("visit_date") @db.Date
+  tokenNo           Int               @map("token_no")
+  /// as printed, e.g. "T-007" (kept even if the token format changes later)
+  tokenLabel        String            @map("token_label")
+  room              String?
+  priorityFlags     OpdPriorityFlag[] @map("priority_flags")
+  status            OpdVisitStatus    @default(WAITING)
+  /// queue order before priority: the slot time, or the check-in time for walk-ins and late arrivals
+  queueBaseAt       DateTime          @map("queue_base_at") @db.Timestamptz(3)
+  checkedInAt       DateTime          @default(now()) @map("checked_in_at") @db.Timestamptz(3)
+  calledAt          DateTime?         @map("called_at") @db.Timestamptz(3)
+  startedAt         DateTime?         @map("started_at") @db.Timestamptz(3)
+  completedAt       DateTime?         @map("completed_at") @db.Timestamptz(3)
+  feePaise          BigInt            @map("fee_paise")
+  feeKind           OpdFeeKind        @map("fee_kind")
+  feeReason         String            @map("fee_reason")
+  /// the full-fee visit this follow-up fee comes from; each full-fee visit gives one follow-up (unique)
+  followUpOfVisitId String?           @unique @map("follow_up_of_visit_id") @db.Uuid
+  followUpOf        OpdVisit?         @relation("OpdFollowUp", fields: [followUpOfVisitId], references: [id], onDelete: Restrict)
+  followUp          OpdVisit?         @relation("OpdFollowUp")
+  createdById       String?           @map("created_by_id") @db.Uuid
+  createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  /// tokens never repeat for a doctor on a day
+  @@unique([doctorId, visitDate, tokenNo])
+  /// one visit in the queue per patient per doctor per day
+  @@unique([patientId, doctorId, visitDate], map: "opd_visits_patient_day_active_key", where: raw("status = ANY (ARRAY['WAITING'::\"OpdVisitStatus\", 'CALLED'::\"OpdVisitStatus\", 'IN_CONSULT'::\"OpdVisitStatus\"])"))
+  @@index([doctorId, visitDate, status])
+  @@index([patientId, doctorId, visitDate])
+  @@map("opd_visits")
+}
+
+/// Last token given per doctor per token day; raised in one statement inside the check-in transaction.
+model OpdTokenCounter {
+  doctorId String   @map("doctor_id") @db.Uuid
+  day      DateTime @db.Date
+  lastNo   Int      @map("last_no")
+
+  @@id([doctorId, day])
+  @@map("opd_token_counters")
+}
+
+/// A waiting-area TV allowed to read GET /opd/display. Only a hash of its token is stored.
+model OpdDisplayDevice {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  name        String
+  tokenHash   String    @unique @map("token_hash")
+  isActive    Boolean   @default(true) @map("is_active")
+  lastSeenAt  DateTime? @map("last_seen_at") @db.Timestamptz(3)
+  createdById String?   @map("created_by_id") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("opd_display_devices")
 }
