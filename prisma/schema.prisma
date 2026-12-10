@@ -304,3 +304,186 @@ model MastersPayerType {
 
   @@map("masters_payer_types")
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// patient: M01 patient registration (A05). One person = one UHID, forever: never edited, reused or deleted;
+// duplicates are merged (status MERGED + merged_into_id), never deleted.
+// ---------------------------------------------------------------------------------------------------------------
+
+enum PatientStatus {
+  PRE_REGISTERED // online pre-registration (later): no UHID use yet
+  ACTIVE
+  MERGED
+  INACTIVE
+  DECEASED // set from the death record (IPD / EMR, later)
+}
+
+enum PatientTitle {
+  MR
+  MRS
+  MS
+  MASTER
+  BABY
+  DR
+}
+
+enum PatientGender {
+  M
+  F
+  OTHER
+  UNKNOWN // emergency registration only (later)
+}
+
+enum PatientRelativeType {
+  FATHER
+  HUSBAND
+  MOTHER
+  GUARDIAN
+}
+
+enum PatientCategory {
+  GENERAL
+  SENIOR
+  STAFF
+  BPL
+  VIP
+  CORPORATE
+}
+
+enum PatientPayer {
+  CASH
+  INSURANCE
+  SCHEME
+  CORPORATE
+}
+
+enum PatientRegistrationSource {
+  COUNTER
+  APP
+  KIOSK
+  ER
+  CALL_CENTRE
+  NEWBORN
+  MIGRATION
+}
+
+enum PatientBloodGroup {
+  A_POS
+  A_NEG
+  B_POS
+  B_NEG
+  AB_POS
+  AB_NEG
+  O_POS
+  O_NEG
+}
+
+enum PatientMaritalStatus {
+  SINGLE
+  MARRIED
+  WIDOWED
+  DIVORCED
+  SEPARATED
+}
+
+enum PatientAlertSeverity {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+model PatientPatient {
+  id                       String                    @id @default(uuid(7)) @db.Uuid
+  /// from lib/numbering (series UHID) + "-" + Luhn check digit, e.g. "UHID/2026-27/000123-7"; never changes
+  uhid                     String                    @unique
+  status                   PatientStatus             @default(ACTIVE)
+  /// set when merged: the surviving record (search and GET redirect to it)
+  mergedIntoId             String?                   @map("merged_into_id") @db.Uuid
+  mergedInto               PatientPatient?           @relation("PatientMergedInto", fields: [mergedIntoId], references: [id], onDelete: Restrict)
+  mergedFrom               PatientPatient[]          @relation("PatientMergedInto")
+  title                    PatientTitle?
+  firstName                String                    @map("first_name")
+  middleName               String?                   @map("middle_name")
+  lastName                 String?                   @map("last_name")
+  /// lower-case full name kept by the service, for trigram (fuzzy) search
+  searchName               String                    @map("search_name")
+  gender                   PatientGender
+  dateOfBirth              DateTime                  @map("date_of_birth") @db.Date
+  /// only an age was given: date_of_birth is 1 July of the estimated year
+  dobEstimated             Boolean                   @default(false) @map("dob_estimated")
+  relativeName             String?                   @map("relative_name")
+  relativeType             PatientRelativeType?      @map("relative_type")
+  /// 10 digits, starting 6-9 (+91 stripped). One mobile may belong to a whole family.
+  mobile                   String
+  altMobile                String?                   @map("alt_mobile")
+  email                    String?
+  addressLine              String?                   @map("address_line")
+  city                     String?
+  district                 String?
+  state                    String?
+  pincode                  String?
+  bloodGroup               PatientBloodGroup?        @map("blood_group")
+  maritalStatus            PatientMaritalStatus?     @map("marital_status")
+  category                 PatientCategory           @default(GENERAL)
+  defaultPayer             PatientPayer              @default(CASH) @map("default_payer")
+  /// required when the patient is under 18
+  guardianName             String?                   @map("guardian_name")
+  guardianRelation         String?                   @map("guardian_relation")
+  guardianMobile           String?                   @map("guardian_mobile")
+  emergencyContactName     String?                   @map("emergency_contact_name")
+  emergencyContactRelation String?                   @map("emergency_contact_relation")
+  emergencyContactMobile   String?                   @map("emergency_contact_mobile")
+  /// ABHA linking comes in A25 (saved only when verified by ABDM)
+  abhaNumber               String?                   @unique @map("abha_number")
+  isMlc                    Boolean                   @default(false) @map("is_mlc")
+  /// lib/storage key of the photo (upload comes later)
+  photoFileKey             String?                   @map("photo_file_key")
+  /// false for a quick registration until the address is filled
+  profileComplete          Boolean                   @default(false) @map("profile_complete")
+  registrationSource       PatientRegistrationSource @default(COUNTER) @map("registration_source")
+  /// auth_users.id of the staff member (no foreign key: modules do not reach into auth tables)
+  registeredById           String?                   @map("registered_by_id") @db.Uuid
+  /// optimistic locking: PATCH sends the version it read; a stale one gets 409 VERSION_CONFLICT
+  version                  Int                       @default(1)
+  createdAt                DateTime                  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  alerts                   PatientAlert[]
+
+  @@index([mobile])
+  @@index([dateOfBirth, gender])
+  @@index([mergedIntoId])
+  @@index([searchName(ops: raw("gin_trgm_ops"))], type: Gin, map: "patient_patients_search_name_trgm_idx")
+  @@map("patient_patients")
+}
+
+/// Alerts shown on the patient banner (e.g. "Allergy: penicillin", "Hearing impaired"). Deactivated, never deleted.
+model PatientAlert {
+  id          String               @id @default(uuid(7)) @db.Uuid
+  patientId   String               @map("patient_id") @db.Uuid
+  patient     PatientPatient       @relation(fields: [patientId], references: [id])
+  text        String
+  severity    PatientAlertSeverity @default(MEDIUM)
+  isActive    Boolean              @default(true) @map("is_active")
+  createdById String?              @map("created_by_id") @db.Uuid
+  createdAt   DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([patientId, isActive])
+  @@map("patient_alerts")
+}
+
+/// Merge history (spec D5): which record was merged into which, by whom and why, with a snapshot for unmerge.
+model PatientMerge {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  survivorId     String   @map("survivor_id") @db.Uuid
+  mergedId       String   @map("merged_id") @db.Uuid
+  reason         String
+  /// the merged record as it was before the merge (unmerge comes later)
+  snapshotBefore Json     @map("snapshot_before")
+  mergedById     String?  @map("merged_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([survivorId])
+  @@index([mergedId])
+  @@map("patient_merges")
+}
