@@ -621,3 +621,49 @@ export async function getCardData(id: string) {
     emergencyMobile: p.emergencyContactMobile ?? p.guardianMobile,
   };
 }
+
+// ---- for other modules (OPD) ------------------------------------------------------------------------------------
+const briefSelect = {
+  id: true,
+  uhid: true,
+  status: true,
+  firstName: true,
+  middleName: true,
+  lastName: true,
+  gender: true,
+  dateOfBirth: true,
+  mobile: true,
+  mergedInto: { select: { id: true, uhid: true } },
+} satisfies Prisma.PatientPatientSelect;
+type BriefRow = Prisma.PatientPatientGetPayload<{ select: typeof briefSelect }>;
+const toBrief = (p: BriefRow) => ({
+  id: p.id,
+  uhid: p.uhid,
+  fullName: fullName(p),
+  gender: p.gender,
+  ageYears: ageFromDob(dateToDob(p.dateOfBirth)),
+});
+
+/**
+ * A patient who may get an appointment or a visit: 404 PATIENT_NOT_FOUND, 409 PATIENT_MERGED (with the survivor),
+ * 423 PATIENT_BLOCKED when deceased or inactive (spec M02 validation rules). The mobile is for the SMS.
+ */
+export async function patientForVisit(id: string) {
+  const row = await prisma.patientPatient.findUnique({ where: { id }, select: briefSelect });
+  if (!row) throw patientNotFound();
+  if (row.status === 'MERGED') throw merged(row);
+  if (row.status === 'DECEASED' || row.status === 'INACTIVE') {
+    throw new AppError(423, 'PATIENT_BLOCKED', `This patient's record is ${row.status.toLowerCase()}.`);
+  }
+  return { ...toBrief(row), mobile: row.mobile };
+}
+
+/** Name, UHID, gender and age of several patients (merged ones too), for lists in other modules. */
+export async function patientBriefs(ids: readonly string[]) {
+  if (!ids.length) return new Map<string, ReturnType<typeof toBrief>>();
+  const rows = await prisma.patientPatient.findMany({
+    where: { id: { in: [...new Set(ids)] } },
+    select: briefSelect,
+  });
+  return new Map(rows.map((r) => [r.id, toBrief(r)]));
+}

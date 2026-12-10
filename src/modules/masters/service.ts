@@ -508,3 +508,38 @@ export function updateHospitalProfile(input: In<typeof S.UpdateHospitalProfile>,
     };
   });
 }
+
+// ================================================================================================================
+// For other modules (OPD)
+// ================================================================================================================
+const doctorBrief = (d: DoctorRow) => ({
+  id: d.id,
+  name: d.name,
+  department: { id: d.department.id, name: d.department.name },
+});
+
+/** A doctor with fees and status, or null (OPD checks isActive itself). */
+export async function doctorForOpd(id: string) {
+  const d = await prisma.mastersDoctor.findUnique({
+    where: { id },
+    include: { department: { select: { id: true, code: true, name: true, isActive: true } } },
+  });
+  if (!d) return null;
+  return {
+    ...doctorBrief(d),
+    isActive: d.isActive && d.department.isActive,
+    consultationFee: toPaise(d.consultationFee),
+    followUpFee: toPaise(d.followUpFee),
+    followUpDays: d.followUpDays,
+  };
+}
+
+/** Name and department of several doctors, for lists in other modules. */
+export async function doctorBriefs(ids: readonly string[]) {
+  if (!ids.length) return new Map<string, ReturnType<typeof doctorBrief>>();
+  const rows = await prisma.mastersDoctor.findMany({
+    where: { id: { in: [...new Set(ids)] } },
+    include: doctorInclude,
+  });
+  return new Map(rows.map((r) => [r.id, doctorBrief(r)]));
+}
