@@ -534,6 +534,12 @@ export async function doctorForOpd(id: string) {
   };
 }
 
+/** The doctor linked to a sign-in account (name, department, isActive), or null. */
+export async function doctorForUser(userId: string) {
+  const d = await prisma.mastersDoctor.findUnique({ where: { userId }, include: doctorInclude });
+  return d ? { ...doctorBrief(d), isActive: d.isActive } : null;
+}
+
 /** Name and department of several doctors, for lists in other modules. */
 export async function doctorBriefs(ids: readonly string[]) {
   if (!ids.length) return new Map<string, ReturnType<typeof doctorBrief>>();

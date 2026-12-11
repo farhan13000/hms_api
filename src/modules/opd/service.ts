@@ -16,7 +16,7 @@ import {
   minuteToHHMM,
   stringToDbDate,
 } from '../../lib/time.js';
-import { doctorBriefs } from '../masters/service.js';
+import { doctorBriefs, doctorForUser } from '../masters/service.js';
 import { patientBriefs, patientForVisit } from '../patient/service.js';
 import { getAppSetting } from '../settings/service.js';
 import {
@@ -621,6 +621,24 @@ async function positionOf(visitId: string, doctorId: string, day: string) {
   return i < 0 ? null : i + 1;
 }
 
+/** A patient's OPD visits, newest first (patient profile > Visits; asked for by W05). */
+export async function listVisits(q: In<typeof S.VisitListQuery>) {
+  const rows = await prisma.opdVisit.findMany({
+    where: { patientId: q.patientId },
+    orderBy: [{ visitDate: 'desc' }, { checkedInAt: 'desc' }],
+    take: q.limit,
+  });
+  const b = await briefsFor(rows);
+  return { items: rows.map((r) => toVisit(r, b)) };
+}
+
+/** The doctor-master record linked to the signed-in user (the doctor's own queue page; asked for by W05). */
+export async function myDoctor(userId: string) {
+  const doctor = await doctorForUser(userId);
+  if (!doctor) throw notFound('NOT_A_DOCTOR', 'Your user is not linked to a doctor in the doctor master.');
+  return doctor;
+}
+
 export async function getVisit(id: string) {
   const row = await prisma.opdVisit.findUnique({ where: { id } });
   if (!row) throw visitNotFound();
@@ -723,6 +741,38 @@ export const startConsult = (id: string, meta: Meta) =>
   step(id, meta, { from: 'CALLED', to: 'IN_CONSULT', action: 'start', verb: 'started' });
 export const completeConsult = (id: string, meta: Meta) =>
   step(id, meta, { from: 'IN_CONSULT', to: 'COMPLETED', action: 'complete', verb: 'completed' });
+
+/**
+ * The patient did not come when called (or left): a WAITING or CALLED visit becomes NO_SHOW, and its appointment too.
+ * Asked for by W05 (doctor's queue page); the day end does the same for whatever is left at night.
+ */
+export async function markNoShow(id: string, meta: Meta) {
+  const row = await prisma.$transaction(async (tx) => {
+    const before = await tx.opdVisit.findUnique({ where: { id } });
+    if (!before) throw visitNotFound();
+    const { count } = await tx.opdVisit.updateMany({
+      where: { id, status: { in: ['WAITING', 'CALLED'] } },
+      data: { status: 'NO_SHOW' },
+    });
+    if (count === 0) throw invalidStatus('visit', before.status, 'marked as no-show');
+    if (before.appointmentId) {
+      await tx.opdAppointment.updateMany({
+        where: { id: before.appointmentId, status: 'CHECKED_IN' },
+        data: { status: 'NO_SHOW' },
+      });
+    }
+    await audit(tx, {
+      ...meta,
+      action: 'no_show',
+      entity: 'opd_visit',
+      entityId: id,
+      before: { status: before.status },
+      after: { status: 'NO_SHOW' },
+    });
+    return tx.opdVisit.findUniqueOrThrow({ where: { id } });
+  });
+  return oneVisit(row);
+}
 
 // ---- day end ----------------------------------------------------------------------------------------------------
 

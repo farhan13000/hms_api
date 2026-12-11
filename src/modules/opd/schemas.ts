@@ -200,6 +200,10 @@ export const CreateDisplayDevice = registry.register(
 );
 export const IdParams = z.object({ id: z.uuid() });
 export const DoctorParams = z.object({ doctorId: z.uuid() });
+export const VisitListQuery = z.object({
+  patientId: z.uuid(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+});
 
 // ---- responses --------------------------------------------------------------------------------------------------
 const PatientBrief = registry.register(
@@ -613,6 +617,28 @@ path('post', '/opd/visits/{id}/complete', 'completeOpdConsult', 'Complete the co
   request: { params: IdParams },
   ok: [200, 'Completed', Visit],
   errors: [401, 403, 404, 409],
+});
+path(
+  'post',
+  '/opd/visits/{id}/no-show',
+  'markOpdNoShow',
+  'The patient did not come: a waiting or called visit becomes NO_SHOW',
+  {
+    description: '409 INVALID_STATUS unless WAITING or CALLED. The appointment (if any) becomes NO_SHOW too.',
+    request: { params: IdParams },
+    ok: [200, 'Marked', Visit],
+    errors: [401, 403, 404, 409],
+  },
+);
+path('get', '/opd/visits', 'listOpdVisits', "A patient's OPD visits, newest first", {
+  request: { query: VisitListQuery },
+  ok: [200, 'Visits', z.object({ items: z.array(Visit) })],
+  errors: [401, 403, 422],
+});
+path('get', '/opd/my-doctor', 'getMyOpdDoctor', 'The doctor record linked to the signed-in user', {
+  description: '404 NOT_A_DOCTOR when the user is not linked to a doctor (doctor master > login).',
+  ok: [200, 'Doctor', DoctorBrief.extend({ isActive: z.boolean() })],
+  errors: [401, 404],
 });
 path(
   'post',

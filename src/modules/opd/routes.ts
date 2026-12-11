@@ -131,6 +131,12 @@ opdRouter.post(
     res.status(201).json(await opd.walkIn(req.body, meta(req)));
   },
 );
+opdRouter.get('/opd/visits', ...view, validate({ query: S.VisitListQuery }), async (req, res) => {
+  res.json(await opd.listVisits(req.query));
+});
+opdRouter.get('/opd/my-doctor', requireAuth(), async (req, res) => {
+  res.json(await opd.myDoctor(req.user!.id));
+});
 opdRouter.get('/opd/visits/:id', ...view, validate({ params: S.IdParams }), async (req, res) => {
   res.json(await opd.getVisit(req.params.id));
 });
@@ -164,6 +170,14 @@ opdRouter.post(
   validate({ params: S.IdParams }),
   async (req, res) => {
     res.json(await opd.completeConsult(req.params.id, meta(req)));
+  },
+);
+opdRouter.post(
+  '/opd/visits/:id/no-show',
+  ...can('opd.queue.call'),
+  validate({ params: S.IdParams }),
+  async (req, res) => {
+    res.json(await opd.markNoShow(req.params.id, meta(req)));
   },
 );
 opdRouter.post('/opd/day-end', ...can('opd.token.manage'), validate({ body: S.DayEnd }), async (req, res) => {

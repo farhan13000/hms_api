@@ -69,7 +69,7 @@ describe('OpenAPI', () => {
     expect(wrong).toEqual([]);
   });
 
-  it('lists the A06 OPD endpoints, the display one with its own device token', async () => {
+  it('lists the A06 OPD endpoints (+ three for W05), the display one with its own device token', async () => {
     const doc = bodyOf<Doc>(await request(app).get('/api/v1/openapi.json'));
     const expected: [string, string, string][] = [
       ['/opd/schedules', 'get', 'listOpdSchedules'],
@@ -92,6 +92,9 @@ describe('OpenAPI', () => {
       ['/opd/queues/{doctorId}/call-next', 'post', 'callNextOpdPatient'],
       ['/opd/visits/{id}/start', 'post', 'startOpdConsult'],
       ['/opd/visits/{id}/complete', 'post', 'completeOpdConsult'],
+      ['/opd/visits/{id}/no-show', 'post', 'markOpdNoShow'],
+      ['/opd/visits', 'get', 'listOpdVisits'],
+      ['/opd/my-doctor', 'get', 'getMyOpdDoctor'],
       ['/opd/day-end', 'post', 'runOpdDayEnd'],
       ['/opd/display', 'get', 'getOpdDisplay'],
       ['/opd/display-devices', 'get', 'listOpdDisplayDevices'],

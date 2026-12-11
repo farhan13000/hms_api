@@ -724,3 +724,42 @@ describe('display', () => {
     expect(off.status).toBe(401);
   });
 });
+
+describe('asked for by W05', () => {
+  it('marks a waiting or called visit as no-show, with its appointment; not from the front desk', async () => {
+    const d = await newDoctor();
+    const p = await newPatient();
+    const a = await todayAppointment(p.id, d.id);
+    const v = ok<Visit>(await post(`/opd/appointments/${a.id}/check-in`), 201);
+    expect((await post(`/opd/visits/${v.id}/no-show`)).status).toBe(403);
+    const gone = ok<Visit>(await post(`/opd/visits/${v.id}/no-show`, {}, doctorUser));
+    expect(gone.status).toBe('NO_SHOW');
+    expect((await prisma.opdAppointment.findUniqueOrThrow({ where: { id: a.id } })).status).toBe('NO_SHOW');
+    expect(problemOf(await post(`/opd/visits/${v.id}/no-show`, {}, doctorUser)).code).toBe('INVALID_STATUS');
+    const row = await prisma.auditLog.findFirst({ where: { entityId: v.id, action: 'no_show' } });
+    expect(row).not.toBeNull();
+  });
+
+  it("lists a patient's visits, newest first", async () => {
+    const [d1, d2] = [await newDoctor(), await newDoctor()];
+    const p = await newPatient();
+    const first = ok<Visit>(await walkIn(p.id, d1.id), 201);
+    const second = ok<Visit>(await walkIn(p.id, d2.id), 201);
+    const list = ok<{ items: Visit[] }>(await get(`/opd/visits?patientId=${p.id}`));
+    expect(list.items.map((v) => v.id)).toEqual([second.id, first.id]);
+    expect((await get(`/opd/visits?patientId=${p.id}`, cashier)).status).toBe(200); // opd.view
+    expect((await get('/opd/visits')).status).toBe(422);
+  });
+
+  it('tells a signed-in doctor which doctor record is theirs', async () => {
+    const user = await createTestUser({ roles: ['DOCTOR'] });
+    const d = await newDoctor();
+    await prisma.mastersDoctor.update({ where: { id: d.id }, data: { userId: user.id } });
+    const session = await loginAs(app, user);
+    const mine = ok<{ id: string; name: string; isActive: boolean }>(await get('/opd/my-doctor', session));
+    expect(mine).toMatchObject({ id: d.id, name: d.name, isActive: true });
+    const notDoctor = await get('/opd/my-doctor', reception);
+    expect(notDoctor.status).toBe(404);
+    expect(problemOf(notDoctor).code).toBe('NOT_A_DOCTOR');
+  });
+});
