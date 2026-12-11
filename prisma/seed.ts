@@ -1,10 +1,12 @@
 // pnpm db:seed: what every database needs (dev, test, production). Safe to run more than once.
 // - roles, permissions and the first admin (A03)
 // - a number series for every document type with the default prefix (A04)
+// - the CASH payer type that bills default to (A07)
 // Demo masters (departments, doctors, rate list) are separate: pnpm db:seed:demo (dev only).
 import { env } from '../src/config/env.js';
 import { prisma } from '../src/lib/prisma.js';
 import { seedAuth } from '../src/modules/auth/seed.js';
+import { ensureCashPayerType } from '../src/modules/masters/service.js';
 import { ensureDefaultSeries } from '../src/modules/numbering/service.js';
 
 const { adminCreated } = await seedAuth(prisma, {
@@ -18,4 +20,6 @@ console.log(
 );
 const series = await prisma.$transaction((tx) => ensureDefaultSeries(tx));
 console.log(`seed: number series ready (${series} created)`);
+const cash = await prisma.$transaction((tx) => ensureCashPayerType(tx));
+console.log(`seed: payer type CASH ${cash ? 'created' : 'already there'}`);
 await prisma.$disconnect();

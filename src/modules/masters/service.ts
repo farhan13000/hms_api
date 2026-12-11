@@ -549,3 +549,73 @@ export async function doctorBriefs(ids: readonly string[]) {
   });
   return new Map(rows.map((r) => [r.id, doctorBrief(r)]));
 }
+
+// ================================================================================================================
+// For billing (A07)
+// ================================================================================================================
+
+export type BillingService = {
+  id: string;
+  code: string;
+  name: string;
+  /** paise, before GST */
+  rate: number;
+  gstRateBp: number;
+  hsnSac: string | null;
+  isActive: boolean;
+};
+
+/** Rate-list services by id (active or not; billing refuses inactive ones itself), with the rate in paise. */
+export async function servicesForBilling(ids: readonly string[]): Promise<Map<string, BillingService>> {
+  if (!ids.length) return new Map();
+  const rows = await prisma.mastersService.findMany({ where: { id: { in: [...new Set(ids)] } } });
+  return new Map(
+    rows.map((s) => [
+      s.id,
+      {
+        id: s.id,
+        code: s.code,
+        name: s.name,
+        rate: toPaise(s.rate),
+        gstRateBp: s.gstRateBp,
+        hsnSac: s.hsnSac,
+        isActive: s.isActive,
+      },
+    ]),
+  );
+}
+
+/** A payer type by id, or by code (e.g. "CASH" for a self-paying patient); null when there is none. */
+export async function payerTypeForBilling(by: { id: string } | { code: string }) {
+  const row = await prisma.mastersPayerType.findUnique({
+    where: 'id' in by ? { id: by.id } : { code: by.code },
+  });
+  return row ? { id: row.id, code: row.code, name: row.name, isActive: row.isActive } : null;
+}
+
+/** Names of payer types, for bill lists. */
+export async function payerTypeBriefs(ids: readonly string[]) {
+  if (!ids.length) return new Map<string, { id: string; code: string; name: string }>();
+  const rows = await prisma.mastersPayerType.findMany({ where: { id: { in: [...new Set(ids)] } } });
+  return new Map(rows.map((r) => [r.id, { id: r.id, code: r.code, name: r.name }]));
+}
+
+/** The hospital header for printed bills and receipts; a placeholder name when the profile is not set yet. */
+export async function hospitalForPrint() {
+  const row = await prisma.mastersHospitalProfile.findUnique({ where: { id: 1 } });
+  return {
+    name: row?.name ?? 'Hospital',
+    address: row?.address ?? '',
+    gstin: row?.gstin ?? null,
+    phone: row?.phone ?? null,
+    email: row?.email ?? null,
+    registrationNo: row?.registrationNo ?? null,
+  };
+}
+
+/** Seed: the CASH payer type (self-pay) that bills use when no payer is chosen. Returns true when created. */
+export async function ensureCashPayerType(tx: Tx): Promise<boolean> {
+  if (await tx.mastersPayerType.findUnique({ where: { code: 'CASH' } })) return false;
+  await tx.mastersPayerType.create({ data: { code: 'CASH', name: 'Cash / self-pay' } });
+  return true;
+}

@@ -10,6 +10,7 @@ import { buildOpenApiDocument } from './lib/openapi.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { requestId } from './middleware/requestId.js';
 import { authRouter } from './modules/auth/routes.js';
+import { billingRouter } from './modules/billing/routes.js';
 import { filesRouter } from './modules/files/routes.js';
 import { healthRouter } from './modules/health/routes.js';
 import { mastersRouter } from './modules/masters/routes.js';
@@ -43,6 +44,7 @@ api.use(settingsRouter);
 api.use(numberingRouter);
 api.use(patientRouter);
 api.use(opdRouter);
+api.use(billingRouter);
 
 api.get('/openapi.json', (_req, res) => {
   res.json(buildOpenApiDocument());

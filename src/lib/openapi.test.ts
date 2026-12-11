@@ -107,6 +107,37 @@ describe('OpenAPI', () => {
     expect(display?.security).toEqual([{ displayToken: [] }]);
   });
 
+  it('lists the A07 billing endpoints', async () => {
+    const doc = bodyOf<Doc>(await request(app).get('/api/v1/openapi.json'));
+    const expected: [string, string, string][] = [
+      ['/billing/charges', 'get', 'listBillingCharges'],
+      ['/billing/invoices', 'post', 'createBillingInvoice'],
+      ['/billing/invoices', 'get', 'listBillingInvoices'],
+      ['/billing/invoices/{id}', 'get', 'getBillingInvoice'],
+      ['/billing/invoices/{id}/lines', 'post', 'addBillingInvoiceLine'],
+      ['/billing/invoices/{id}/lines/{lineId}', 'delete', 'removeBillingInvoiceLine'],
+      ['/billing/invoices/{id}/discount', 'post', 'applyBillingDiscount'],
+      ['/billing/invoices/{id}/finalize', 'post', 'finalizeBillingInvoice'],
+      ['/billing/invoices/{id}/cancel', 'post', 'cancelBillingInvoice'],
+      ['/billing/invoices/{id}/pdf', 'get', 'getBillingInvoicePdf'],
+      ['/billing/discount-requests', 'get', 'listBillingDiscountRequests'],
+      ['/billing/discount-requests/{id}/decide', 'post', 'decideBillingDiscount'],
+      ['/billing/payments', 'post', 'collectBillingPayment'],
+      ['/billing/payments/{id}/receipt', 'get', 'getBillingReceiptPdf'],
+      ['/billing/refunds', 'post', 'requestBillingRefund'],
+      ['/billing/refunds', 'get', 'listBillingRefunds'],
+      ['/billing/refunds/{id}/decide', 'post', 'decideBillingRefund'],
+      ['/billing/refunds/{id}/pay', 'post', 'payBillingRefund'],
+      ['/billing/shifts', 'post', 'openBillingShift'],
+      ['/billing/shifts', 'get', 'listBillingShifts'],
+      ['/billing/shifts/current', 'get', 'getCurrentBillingShift'],
+      ['/billing/shifts/current/close', 'post', 'closeBillingShift'],
+      ['/billing/shifts/{id}/approve', 'post', 'approveBillingShift'],
+    ];
+    const wrong = expected.filter(([path, method, id]) => doc.paths[path]?.[method]?.operationId !== id);
+    expect(wrong).toEqual([]);
+  });
+
   it('serves Swagger UI at /api/v1/docs outside production', async () => {
     const res = await request(app).get('/api/v1/docs/');
     expect(res.status).toBe(200);

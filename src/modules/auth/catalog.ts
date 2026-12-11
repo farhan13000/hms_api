@@ -99,8 +99,10 @@ export const PERMISSIONS = [
     create: 'Create bills',
     collect: 'Collect payments',
     discount: 'Give bill discounts',
+    'discount.approve': "Approve discounts above the requester's limit",
     cancel: 'Cancel bills',
-    refund: 'Refund payments',
+    refund: 'Request and approve refunds',
+    'shift.approve': 'Approve cashier shifts closed with a difference',
   }),
   ...P('insurance', {
     view: 'View insurance cases',
@@ -224,6 +226,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<Exclude<RoleCode, 'ADMIN'>, string
     'billing.create',
     'billing.collect',
     'billing.discount',
+    'billing.discount.approve',
     'billing.cancel',
     'insurance.view',
     'reports.view',
@@ -245,7 +248,9 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<Exclude<RoleCode, 'ADMIN'>, string
   BIOMEDICAL_ENGINEER: ['assets.*'],
   ACCOUNTS: [
     'billing.view',
+    'billing.discount.approve',
     'billing.refund',
+    'billing.shift.approve',
     'reports.view',
     'reports.finance',
     'reports.export',
@@ -254,7 +259,14 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<Exclude<RoleCode, 'ADMIN'>, string
     'procurement.view',
     'admin.masters.view',
   ],
-  MANAGEMENT: ['patient.view', 'billing.view', 'reports.*', 'admin.audit.view', 'admin.masters.view'],
+  MANAGEMENT: [
+    'patient.view',
+    'billing.view',
+    'billing.discount.approve',
+    'reports.*',
+    'admin.audit.view',
+    'admin.masters.view',
+  ],
   HOD: ['patient.view', 'emr.view', 'reports.view', 'reports.clinical', 'hr.leave.approve'],
 };
 
