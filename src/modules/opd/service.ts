@@ -16,6 +16,7 @@ import {
   minuteToHHMM,
   stringToDbDate,
 } from '../../lib/time.js';
+import { addCharge } from '../billing/service.js';
 import { doctorBriefs, doctorForUser } from '../masters/service.js';
 import { patientBriefs, patientForVisit } from '../patient/service.js';
 import { getAppSetting } from '../settings/service.js';
@@ -504,6 +505,24 @@ async function createVisit(tx: Tx, v: VisitInput, meta: Meta) {
     doctors: new Map([[v.doctor.id, v.doctor]]),
   });
   await audit(tx, { ...meta, action: 'create', entity: 'opd_visit', entityId: row.id, after: visit });
+  // The consultation fee waits at the billing counter (step A07). Same transaction: no visit without its charge;
+  // source OPD + the visit id is unique, so a retried check-in never charges twice. A free visit has no charge.
+  if (fee.feePaise > 0) {
+    await addCharge(
+      tx,
+      {
+        patientId: v.patient.id,
+        visitId: row.id,
+        description: `${fee.feeKind === 'FOLLOW_UP' ? 'Follow-up consultation' : 'Consultation'}: ${v.doctor.name}`,
+        qty: 1,
+        rate: fee.feePaise,
+        gstRateBp: 0,
+        sourceModule: 'OPD',
+        sourceRef: row.id,
+      },
+      meta,
+    );
+  }
   return { row, visit };
 }
 
