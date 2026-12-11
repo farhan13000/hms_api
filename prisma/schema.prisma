@@ -67,13 +67,15 @@ model Setting {
 
 /// Gapless document numbers per document type and financial year, e.g. INV/2026-27/000123.
 model NumberSequence {
-  id        String @id @default(uuid(7)) @db.Uuid
-  docType   String @map("doc_type")
+  id        String  @id @default(uuid(7)) @db.Uuid
+  docType   String  @map("doc_type")
   /// financial year label, e.g. "2026-27" (April to March)
   fy        String
   prefix    String
-  padding   Int    @default(6)
-  nextValue Int    @default(1) @map("next_value")
+  padding   Int     @default(6)
+  nextValue Int     @default(1) @map("next_value")
+  /// how the year is printed: false = "2026-27" (UHID), true = "26-27" (bills: GST allows 16 characters)
+  shortFy   Boolean @default(false) @map("short_fy")
 
   @@unique([docType, fy])
   @@map("core_number_sequences")
@@ -686,4 +688,291 @@ model OpdDisplayDevice {
   updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@map("opd_display_devices")
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// billing: M08 OP billing (A07). Money in paise (BigInt). Final invoices, receipts, refunds and credit notes are never
+// edited or deleted: a mistake is undone with a credit note (cancel) or a refund. CHECKs live in the migration SQL.
+// ---------------------------------------------------------------------------------------------------------------
+
+enum BillingChargeStatus {
+  /// waiting to be billed
+  OPEN
+  /// on a draft or final invoice (invoice_id set)
+  BILLED
+  CANCELLED
+}
+
+enum BillingInvoiceStatus {
+  DRAFT
+  FINAL
+  CANCELLED
+}
+
+enum BillingPaymentMode {
+  CASH
+  UPI
+  CARD
+  CHEQUE
+}
+
+enum BillingPaymentStatus {
+  CONFIRMED
+  /// later: a bounced cheque or a reversed card payment
+  REVERSED
+}
+
+enum BillingDiscountReason {
+  HARDSHIP
+  STAFF
+  SCHEME
+  COMPLAINT
+  VIP
+  OTHER
+}
+
+enum BillingDecisionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum BillingRefundStatus {
+  REQUESTED
+  APPROVED
+  PAID
+  REJECTED
+}
+
+enum BillingShiftStatus {
+  OPEN
+  /// closed with a difference: waits for approval
+  PENDING_APPROVAL
+  CLOSED
+}
+
+/// A charge waiting to be billed (spec charge_line), e.g. the OPD consultation fee from check-in.
+/// source_module + source_ref is unique, so a retried event never charges twice.
+model BillingCharge {
+  id           String               @id @default(uuid(7)) @db.Uuid
+  patientId    String               @map("patient_id") @db.Uuid
+  visitId      String?              @map("visit_id") @db.Uuid
+  serviceId    String?              @map("service_id") @db.Uuid
+  description  String
+  qty          Int
+  rate         BigInt               @map("rate_paise")
+  gstRateBp    Int                  @default(0) @map("gst_rate_bp")
+  hsnSac       String?              @map("hsn_sac")
+  /// e.g. OPD; with source_ref (e.g. the visit id) unique
+  sourceModule String               @map("source_module")
+  sourceRef    String               @map("source_ref")
+  status       BillingChargeStatus  @default(OPEN)
+  invoiceId    String?              @map("invoice_id") @db.Uuid
+  invoice      BillingInvoice?      @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  cancelReason String?              @map("cancel_reason")
+  createdById  String?              @map("created_by_id") @db.Uuid
+  createdAt    DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+  lines        BillingInvoiceLine[]
+
+  @@unique([sourceModule, sourceRef])
+  @@index([patientId, status])
+  @@index([visitId])
+  @@index([invoiceId])
+  @@map("billing_charges")
+}
+
+/// An OP bill. The number is given at finalize (gapless, OP/26-27/0000001); totals are frozen from then on.
+model BillingInvoice {
+  id                   String                   @id @default(uuid(7)) @db.Uuid
+  /// null while DRAFT
+  invoiceNo            String?                  @unique @map("invoice_no")
+  patientId            String                   @map("patient_id") @db.Uuid
+  visitId              String?                  @map("visit_id") @db.Uuid
+  payerTypeId          String                   @map("payer_type_id") @db.Uuid
+  status               BillingInvoiceStatus     @default(DRAFT)
+  /// sum of qty x rate
+  gross                BigInt                   @default(0) @map("gross_paise")
+  /// bill discount, spread over the lines
+  discount             BigInt                   @default(0) @map("discount_paise")
+  taxable              BigInt                   @default(0) @map("taxable_paise")
+  gst                  BigInt                   @default(0) @map("gst_paise")
+  /// net minus (taxable + gst): the bill total is rounded to the rupee
+  roundOff             BigInt                   @default(0) @map("round_off_paise")
+  net                  BigInt                   @default(0) @map("net_paise")
+  /// confirmed payments (refunds are counted separately)
+  paid                 BigInt                   @default(0) @map("paid_paise")
+  /// refunds paid out
+  refunded             BigInt                   @default(0) @map("refunded_paise")
+  discountReason       BillingDiscountReason?   @map("discount_reason")
+  discountNote         String?                  @map("discount_note")
+  discountById         String?                  @map("discount_by_id") @db.Uuid
+  discountApprovedById String?                  @map("discount_approved_by_id") @db.Uuid
+  finalizedAt          DateTime?                @map("finalized_at") @db.Timestamptz(3)
+  finalizedById        String?                  @map("finalized_by_id") @db.Uuid
+  cancelReason         String?                  @map("cancel_reason")
+  cancelledAt          DateTime?                @map("cancelled_at") @db.Timestamptz(3)
+  cancelledById        String?                  @map("cancelled_by_id") @db.Uuid
+  createdById          String?                  @map("created_by_id") @db.Uuid
+  createdAt            DateTime                 @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(3)
+  lines                BillingInvoiceLine[]
+  charges              BillingCharge[]
+  payments             BillingPayment[]
+  refunds              BillingRefund[]
+  discountRequests     BillingDiscountRequest[]
+  creditNote           BillingCreditNote?
+
+  @@index([patientId, createdAt])
+  @@index([status, createdAt])
+  @@index([visitId])
+  @@map("billing_invoices")
+}
+
+/// A bill line: a copy of the charge or master service at the time it was added (later rate changes do not touch it).
+model BillingInvoiceLine {
+  id          String         @id @default(uuid(7)) @db.Uuid
+  invoiceId   String         @map("invoice_id") @db.Uuid
+  invoice     BillingInvoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  chargeId    String?        @map("charge_id") @db.Uuid
+  charge      BillingCharge? @relation(fields: [chargeId], references: [id], onDelete: Restrict)
+  serviceId   String?        @map("service_id") @db.Uuid
+  description String
+  hsnSac      String?        @map("hsn_sac")
+  qty         Int
+  rate        BigInt         @map("rate_paise")
+  gross       BigInt         @map("gross_paise")
+  discount    BigInt         @default(0) @map("discount_paise")
+  taxable     BigInt         @map("taxable_paise")
+  gstRateBp   Int            @map("gst_rate_bp")
+  gst         BigInt         @map("gst_paise")
+  amount      BigInt         @map("amount_paise")
+  sortOrder   Int            @map("sort_order")
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([invoiceId, sortOrder])
+  @@index([chargeId])
+  @@map("billing_invoice_lines")
+}
+
+/// A discount above the requester's limit (spec W6): another user whose limit covers it approves or rejects.
+model BillingDiscountRequest {
+  id            String                @id @default(uuid(7)) @db.Uuid
+  invoiceId     String                @map("invoice_id") @db.Uuid
+  invoice       BillingInvoice        @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  amount        BigInt                @map("amount_paise")
+  /// amount as a share of the gross, rounded up (1001 = 10.01 %)
+  basisPoints   Int                   @map("basis_points")
+  reason        BillingDiscountReason
+  note          String?
+  status        BillingDecisionStatus @default(PENDING)
+  requestedById String                @map("requested_by_id") @db.Uuid
+  decidedById   String?               @map("decided_by_id") @db.Uuid
+  decidedAt     DateTime?             @map("decided_at") @db.Timestamptz(3)
+  decisionNote  String?               @map("decision_note")
+  createdAt     DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  /// one open request per bill
+  @@unique([invoiceId], map: "billing_discount_requests_pending_key", where: raw("status = 'PENDING'::\"BillingDecisionStatus\""))
+  @@index([status, createdAt])
+  @@map("billing_discount_requests")
+}
+
+/// A cashier's counter session (spec cashier_shift): payments and cash refunds are counted against it.
+model BillingCashierShift {
+  id               String             @id @default(uuid(7)) @db.Uuid
+  userId           String             @map("user_id") @db.Uuid
+  status           BillingShiftStatus @default(OPEN)
+  openedAt         DateTime           @default(now()) @map("opened_at") @db.Timestamptz(3)
+  openingCash      BigInt             @map("opening_cash_paise")
+  closedAt         DateTime?          @map("closed_at") @db.Timestamptz(3)
+  /// per mode, paise: {"CASH": 125000, "UPI": 40000, ...}; CASH includes the opening cash
+  expected         Json?
+  counted          Json?
+  /// counted minus expected, all modes together (negative = short)
+  difference       BigInt?            @map("difference_paise")
+  differenceReason String?            @map("difference_reason")
+  approvedById     String?            @map("approved_by_id") @db.Uuid
+  approvedAt       DateTime?          @map("approved_at") @db.Timestamptz(3)
+  createdAt        DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+  payments         BillingPayment[]
+  refunds          BillingRefund[]
+
+  /// one open shift per cashier
+  @@unique([userId], map: "billing_cashier_shifts_open_key", where: raw("status = 'OPEN'::\"BillingShiftStatus\""))
+  @@index([status, openedAt])
+  @@map("billing_cashier_shifts")
+}
+
+/// Money received against a final bill; receipt number RC/26-27/0000001.
+model BillingPayment {
+  id           String               @id @default(uuid(7)) @db.Uuid
+  receiptNo    String               @unique @map("receipt_no")
+  invoiceId    String               @map("invoice_id") @db.Uuid
+  invoice      BillingInvoice       @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  patientId    String               @map("patient_id") @db.Uuid
+  mode         BillingPaymentMode
+  amount       BigInt               @map("amount_paise")
+  /// UPI / card / cheque reference
+  reference    String?
+  shiftId      String               @map("shift_id") @db.Uuid
+  shift        BillingCashierShift  @relation(fields: [shiftId], references: [id], onDelete: Restrict)
+  status       BillingPaymentStatus @default(CONFIRMED)
+  receivedById String               @map("received_by_id") @db.Uuid
+  receivedAt   DateTime             @default(now()) @map("received_at") @db.Timestamptz(3)
+  createdAt    DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  refunds      BillingRefund[]
+
+  @@index([invoiceId])
+  @@index([patientId, receivedAt])
+  @@index([shiftId])
+  @@map("billing_payments")
+}
+
+/// Money given back for one payment, in the payment's mode. Requested, approved by a second person, then paid out
+/// at a counter (number RF/26-27/0000001 at pay-out).
+model BillingRefund {
+  id            String               @id @default(uuid(7)) @db.Uuid
+  refundNo      String?              @unique @map("refund_no")
+  invoiceId     String               @map("invoice_id") @db.Uuid
+  invoice       BillingInvoice       @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  paymentId     String               @map("payment_id") @db.Uuid
+  payment       BillingPayment       @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  mode          BillingPaymentMode
+  amount        BigInt               @map("amount_paise")
+  reason        String
+  status        BillingRefundStatus  @default(REQUESTED)
+  requestedById String               @map("requested_by_id") @db.Uuid
+  decidedById   String?              @map("decided_by_id") @db.Uuid
+  decidedAt     DateTime?            @map("decided_at") @db.Timestamptz(3)
+  decisionNote  String?              @map("decision_note")
+  paidById      String?              @map("paid_by_id") @db.Uuid
+  paidAt        DateTime?            @map("paid_at") @db.Timestamptz(3)
+  reference     String?
+  shiftId       String?              @map("shift_id") @db.Uuid
+  shift         BillingCashierShift? @relation(fields: [shiftId], references: [id], onDelete: Restrict)
+  createdAt     DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([invoiceId])
+  @@index([paymentId])
+  @@index([status, createdAt])
+  @@index([shiftId])
+  @@map("billing_refunds")
+}
+
+/// Cancels a final bill in full (CN/26-27/0000001). The bill itself is never changed apart from its status.
+model BillingCreditNote {
+  id           String         @id @default(uuid(7)) @db.Uuid
+  creditNoteNo String         @unique @map("credit_note_no")
+  invoiceId    String         @unique @map("invoice_id") @db.Uuid
+  invoice      BillingInvoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  amount       BigInt         @map("amount_paise")
+  reason       String
+  createdById  String         @map("created_by_id") @db.Uuid
+  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("billing_credit_notes")
 }
