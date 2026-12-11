@@ -1,5 +1,5 @@
 import type { Content } from 'pdfmake/interfaces.js';
-import { renderPdf } from '../../lib/pdf.js';
+import { mixed, renderPdf } from '../../lib/pdf.js';
 import { getPublicHospital } from '../masters/service.js';
 import { maskMobile } from './rules.js';
 import { getCardData } from './service.js';
@@ -40,13 +40,14 @@ export async function patientCardPdf(id: string): Promise<{ uhid: string; pdf: B
     pageMargins: [10, 10, 10, 10],
     info: { title: `Patient card ${p.uhid}` },
     content: [
-      { text: hospital.name ?? 'Hospital', bold: true, fontSize: 10, margin: [0, 0, 0, 6] },
+      { text: mixed(hospital.name ?? 'Hospital'), bold: true, fontSize: 10, margin: [0, 0, 0, 6] },
       {
         columns: [
           {
             width: '*',
             stack: [
-              { text: p.fullName.toUpperCase(), bold: true, fontSize: 11 },
+              // Hindi names print in Devanagari (lib/pdf mixed)
+              { text: mixed(p.fullName.toUpperCase()), bold: true, fontSize: 11 },
               { text: ageSex, margin: [0, 2, 0, 0] },
               { text: p.uhid, bold: true, fontSize: 12, margin: [0, 8, 0, 0] },
               ...emergency,
