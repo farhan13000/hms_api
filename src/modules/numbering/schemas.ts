@@ -12,6 +12,7 @@ export const NumberingFormat = registry.register(
     fy: z.string().openapi({ example: '2026-27' }),
     prefix: z.string(),
     padding: z.number().int(),
+    shortFy: z.boolean().openapi({ description: 'The year prints as "26-27" (bills) instead of "2026-27"' }),
     nextValue: z.number().int(),
     preview: z
       .string()

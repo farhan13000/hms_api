@@ -1,12 +1,20 @@
-/** Document types numbered with lib/numbering.ts (gapless, per financial year), with the default prefix. */
+/**
+ * Document types numbered with lib/numbering.ts (gapless, per financial year), with the default format.
+ * Billing documents follow spec M08 ("OP/26-27/0091843"): a GST invoice number may have at most 16 characters,
+ * so they print the short year and 7 digits.
+ */
 export const DOC_TYPES = {
-  UHID: { prefix: 'UHID', label: 'Patient UHID' },
-  INVOICE: { prefix: 'INV', label: 'Bill / invoice' },
-  RECEIPT: { prefix: 'RCP', label: 'Payment receipt' },
-  REFUND: { prefix: 'RFD', label: 'Refund' },
-  PHARMACY_SALE: { prefix: 'PHS', label: 'Pharmacy sale' },
-  GRN: { prefix: 'GRN', label: 'Goods received note' },
+  UHID: { prefix: 'UHID', label: 'Patient UHID', padding: 6, shortFy: false },
+  INVOICE: { prefix: 'OP', label: 'OP bill / invoice', padding: 7, shortFy: true },
+  RECEIPT: { prefix: 'RC', label: 'Payment receipt', padding: 7, shortFy: true },
+  REFUND: { prefix: 'RF', label: 'Refund', padding: 7, shortFy: true },
+  CREDIT_NOTE: { prefix: 'CN', label: 'Credit note', padding: 7, shortFy: true },
+  PHARMACY_SALE: { prefix: 'PHS', label: 'Pharmacy sale', padding: 6, shortFy: false },
+  GRN: { prefix: 'GRN', label: 'Goods received note', padding: 6, shortFy: false },
 } as const;
 export type DocType = keyof typeof DOC_TYPES;
 export const DOC_TYPE_KEYS = Object.keys(DOC_TYPES) as [DocType, ...DocType[]];
 export const DEFAULT_PADDING = 6;
+/** GST rule 46: an invoice / credit note number has at most 16 characters. */
+export const GST_NUMBER_MAX = 16;
+export const GST_DOC_TYPES: readonly DocType[] = ['INVOICE', 'CREDIT_NOTE'];

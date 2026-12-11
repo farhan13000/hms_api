@@ -14,6 +14,8 @@ describe('numbering: format', () => {
   it('pads the number', () => {
     expect(formatNumber('INV', '2026-27', 123, 6)).toBe('INV/2026-27/000123');
     expect(formatNumber('UHID', '2026-27', 1234567, 6)).toBe('UHID/2026-27/1234567');
+    // bills (spec M08): short year, at most 16 characters for GST
+    expect(formatNumber('OP', '2026-27', 91843, 7, true)).toBe('OP/26-27/0091843');
   });
 });
 

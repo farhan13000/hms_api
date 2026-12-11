@@ -34,6 +34,8 @@ let admin: LoggedIn;
 let accounts: LoggedIn;
 const as = (s: { accessToken: string }) => ({ Authorization: `Bearer ${s.accessToken}` });
 const fy = financialYear(new Date()).label;
+/** bills print the short year: "26-27" */
+const shortFy = fy.slice(2);
 
 beforeAll(async () => {
   await ensureAuthSeed();
@@ -54,8 +56,10 @@ describe('numbering formats API', () => {
     const list = bodyOf<Format[]>(res);
     expect(list.map((f) => f.docType)).toEqual([...DOC_TYPE_KEYS]);
     const receipt = list.find((f) => f.docType === 'RECEIPT')!;
-    expect(receipt).toMatchObject({ fy, prefix: 'RCP', padding: 6 });
-    expect(receipt.preview).toBe(`RCP/${fy}/${String(receipt.nextValue).padStart(6, '0')}`);
+    expect(receipt).toMatchObject({ fy, prefix: 'RC', padding: 7, shortFy: true });
+    expect(receipt.preview).toBe(`RC/${shortFy}/${String(receipt.nextValue).padStart(7, '0')}`);
+    const uhid = list.find((f) => f.docType === 'UHID')!;
+    expect(uhid).toMatchObject({ prefix: 'UHID', padding: 6, shortFy: false });
   });
 
   it('changes prefix and padding without moving the count back (audited)', async () => {
@@ -72,7 +76,7 @@ describe('numbering formats API', () => {
     expect(res.status).toBe(200);
     const after = bodyOf<Format>(res);
     expect(after).toMatchObject({ prefix: 'CN', padding: 4, nextValue: before.nextValue });
-    expect(after.preview).toBe(`CN/${fy}/${String(before.nextValue).padStart(4, '0')}`);
+    expect(after.preview).toBe(`CN/${shortFy}/${String(before.nextValue).padStart(4, '0')}`);
 
     // The next real number uses the new format and continues the count.
     expect(await prisma.$transaction((tx) => next(tx, 'REFUND'))).toBe(after.preview);
@@ -91,5 +95,19 @@ describe('numbering formats API', () => {
       .send({ prefix: 'PS', padding: 6 });
     expect(type.status).toBe(422);
     expect((await request(app).get('/numbering-formats').set(as(accounts))).status).toBe(403);
+  });
+
+  it('keeps bill and credit-note numbers within the 16 characters GST allows', async () => {
+    const long = await request(app)
+      .put('/numbering-formats/INVOICE')
+      .set(as(admin))
+      .send({ prefix: 'OPBILL', padding: 7 }); // OPBILL/26-27/0000001 = 20 characters
+    expect(long.status).toBe(422);
+    expect(problemOf(long).code).toBe('NUMBER_TOO_LONG');
+    const ok = await request(app)
+      .put('/numbering-formats/INVOICE')
+      .set(as(admin))
+      .send({ prefix: 'OP', padding: 7 });
+    expect(ok.status).toBe(200);
   });
 });
