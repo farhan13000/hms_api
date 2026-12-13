@@ -612,10 +612,3 @@ export async function hospitalForPrint() {
     registrationNo: row?.registrationNo ?? null,
   };
 }
-
-/** Seed: the CASH payer type (self-pay) that bills use when no payer is chosen. Returns true when created. */
-export async function ensureCashPayerType(tx: Tx): Promise<boolean> {
-  if (await tx.mastersPayerType.findUnique({ where: { code: 'CASH' } })) return false;
-  await tx.mastersPayerType.create({ data: { code: 'CASH', name: 'Cash / self-pay' } });
-  return true;
-}

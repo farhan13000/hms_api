@@ -6,7 +6,7 @@
 import { env } from '../src/config/env.js';
 import { prisma } from '../src/lib/prisma.js';
 import { seedAuth } from '../src/modules/auth/seed.js';
-import { ensureCashPayerType } from '../src/modules/masters/service.js';
+import { ensureCashPayerType } from '../src/modules/masters/seed.js';
 import { ensureDefaultSeries } from '../src/modules/numbering/service.js';
 
 const { adminCreated } = await seedAuth(prisma, {
