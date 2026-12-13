@@ -228,3 +228,18 @@ Also decided while building (no spec conflict):
 - A free visit (₹0 follow-up) leaves no charge. Charges of no-show visits stay open (open question).
 - The CASH payer type is now part of `pnpm db:seed` (bills default to it).
 - `PAYMENT_NOT_CONFIRMED` (gateway) is not used yet: every payment is entered by the cashier with its reference.
+
+## 2026-12-13 · Billing gaps found at the W06 handoff
+
+- **Line discounts**: `POST …/discount` takes `{amount, lines[{lineId, amount}]}`; `amount` is the bill share. Line
+  discounts apply first, the bill share is spread over what is left. One limit check on the total. A pending
+  request keeps the split (`billAmount`, `lines`) and is applied exactly as asked. Stored as `line_discount_paise`
+  per line and `bill_discount_paise` on the bill (CHECKs: 0..discount). Old bills: line discount 0, bill discount =
+  discount.
+- **Qty change**: `PATCH …/lines/:lineId {qty}` only for rate-list lines; charge lines keep the qty their module
+  sent (422 `LINE_QTY_FIXED`). Removes any discount, like add / remove.
+- **Bills list**: `cashierId` matches the user who made the bill or took one of its payments; `mode` matches a
+  confirmed payment in that mode. Dates are the bill's creation day in IST.
+- **Audit trail** per bill reads the shared audit table (`lib/audit.auditTrail`) for the bill, its charges,
+  discount requests, payments and refunds. Names come from the users service (`GET /users/names`, any signed-in
+  user: names only, no contact or roles).
