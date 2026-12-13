@@ -158,3 +158,36 @@ registry.registerPath({
   summary: 'Roles with their permissions (admin.users.view)',
   responses: { 200: { description: 'Roles', ...json(RoleList) }, ...problemResponses(401, 403) },
 });
+
+// ---- staff names (any signed-in user) -----------------------------------------------------------------------------
+export const UserNamesQuery = z.object({
+  ids: z
+    .string()
+    .transform((v) => [
+      ...new Set(
+        v
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+      ),
+    ])
+    .pipe(z.array(z.uuid()).min(1).max(100))
+    .openapi({ type: 'string', description: 'Comma-separated user ids (at most 100)' }),
+});
+export const UserName = registry.register('UserName', z.object({ id: z.uuid(), name: z.string() }));
+registry.registerPath({
+  method: 'get',
+  path: '/users/names',
+  operationId: 'getUserNames',
+  tags: ['users'],
+  security: [{ bearerAuth: [] }],
+  summary: 'Names of staff users by id (for "received by" / "approved by"); unknown ids are left out',
+  request: { query: UserNamesQuery },
+  responses: {
+    200: {
+      description: 'Names',
+      content: { 'application/json': { schema: z.object({ items: z.array(UserName) }) } },
+    },
+    ...problemResponses(401, 422),
+  },
+});

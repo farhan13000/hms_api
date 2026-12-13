@@ -224,6 +224,21 @@ describe('admin users API', () => {
     expect(roles.find((r) => r.code === 'CASHIER')?.permissions).toContain('billing.collect');
   });
 
+  it('gives staff names by id to any signed-in user, nothing more', async () => {
+    const other = await createTestUser({ roles: ['RECEPTIONIST'] });
+    const reception = await loginAs(app, other);
+    const res = await request(app)
+      .get(`/users/names?ids=${admin.id},${other.id},${newId()}`)
+      .set(as(reception));
+    expect(res.status).toBe(200);
+    const { items } = bodyOf<{ items: { id: string; name: string }[] }>(res);
+    expect(items).toHaveLength(2);
+    expect(items).toContainEqual({ id: other.id, name: 'Test User' });
+    expect(Object.keys(items[0]!).sort()).toEqual(['id', 'name']);
+    expect((await request(app).get('/users/names?ids=not-a-uuid').set(as(reception))).status).toBe(422);
+    expect((await request(app).get(`/users/names?ids=${admin.id}`)).status).toBe(401);
+  });
+
   it('needs admin.users.view to read and admin.users.manage to change', async () => {
     const mgmt = await loginAs(app, await createTestUser({ roles: ['CASHIER'] }));
     const list = await request(app).get('/admin/users').set(as(mgmt));

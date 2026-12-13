@@ -2,7 +2,14 @@ import { Router } from 'express';
 import { type AuditRequest, auditMeta } from '../../lib/audit.js';
 import { requireAuth, requirePermission } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
-import { CreateUserBody, ListUsersQuery, SetRolesBody, UpdateUserBody, UserIdParams } from './schemas.js';
+import {
+  CreateUserBody,
+  ListUsersQuery,
+  SetRolesBody,
+  UpdateUserBody,
+  UserIdParams,
+  UserNamesQuery,
+} from './schemas.js';
 import * as users from './service.js';
 
 export const usersRouter = Router();
@@ -10,6 +17,12 @@ export const usersRouter = Router();
 const meta = (req: AuditRequest) => ({ ...auditMeta(req), actorId: req.user!.id });
 const view = [requireAuth(), requirePermission('admin.users.view')];
 const manage = [requireAuth(), requirePermission('admin.users.manage')];
+
+// Staff names only (no username, roles or contact), so any signed-in user may ask: screens show "received by".
+usersRouter.get('/users/names', requireAuth(), validate({ query: UserNamesQuery }), async (req, res) => {
+  const names = await users.userNames(req.query.ids);
+  res.json({ items: [...names].map(([id, name]) => ({ id, name })) });
+});
 
 usersRouter.get('/admin/users', ...view, validate({ query: ListUsersQuery }), async (req, res) => {
   res.json(await users.listUsers(req.query));

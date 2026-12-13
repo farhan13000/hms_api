@@ -222,3 +222,13 @@ export async function listRoles() {
 export async function findUserStatus(id: string): Promise<{ id: string; isActive: boolean } | null> {
   return prisma.authUser.findUnique({ where: { id }, select: { id: true, isActive: true } });
 }
+
+/** Display names of users (for "received by", "approved by" on screens and in other modules). */
+export async function userNames(ids: readonly string[]) {
+  if (!ids.length) return new Map<string, string>();
+  const rows = await prisma.authUser.findMany({
+    where: { id: { in: [...new Set(ids)] } },
+    select: { id: true, name: true },
+  });
+  return new Map(rows.map((r) => [r.id, r.name]));
+}
