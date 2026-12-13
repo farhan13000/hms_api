@@ -9,12 +9,12 @@
 // two cashiers working on the same bill take turns, and writes its audit row in the same transaction.
 import type { z } from 'zod';
 import type { BillingPaymentMode, Prisma } from '../../generated/prisma/client.js';
-import { audit } from '../../lib/audit.js';
+import { audit, auditTrail } from '../../lib/audit.js';
 import { AppError, conflict, forbidden, notFound, unprocessable } from '../../lib/errors.js';
 import { toPaise } from '../../lib/money.js';
 import { next } from '../../lib/numbering.js';
 import { prisma, type Tx } from '../../lib/prisma.js';
-import { dateIST, istInstant } from '../../lib/time.js';
+import { addDays, dateIST, istInstant } from '../../lib/time.js';
 import {
   payerTypeBriefs,
   payerTypeForBilling,
@@ -23,6 +23,7 @@ import {
 } from '../masters/service.js';
 import { patientBriefs } from '../patient/service.js';
 import { getAppSetting } from '../settings/service.js';
+import { userNames } from '../users/service.js';
 import {
   billTotals,
   discountBp,
@@ -203,10 +204,13 @@ const toSummary = (i: InvoicePlain, b: Briefs) => {
   };
 };
 
+type LineAmount = { lineId: string; amount: number };
 const toDiscountRequest = (r: DiscountRequestRow) => ({
   id: r.id,
   invoiceId: r.invoiceId,
   amount: n(r.amount),
+  billAmount: n(r.billAmount),
+  lines: (r.lines ?? []) as LineAmount[],
   basisPoints: r.basisPoints,
   reason: r.reason,
   note: r.note,
@@ -290,6 +294,7 @@ const toInvoice = (i: InvoiceRow, b: Briefs) => ({
     qty: l.qty,
     rate: n(l.rate),
     gross: n(l.gross),
+    lineDiscount: n(l.lineDiscount),
     discount: n(l.discount),
     taxable: n(l.taxable),
     gstRateBp: l.gstRateBp,
@@ -313,8 +318,23 @@ export async function getInvoice(id: string, db: Tx = prisma) {
 }
 
 export async function listInvoices(q: In<typeof S.InvoiceListQuery>) {
+  const createdAt =
+    q.from || q.to
+      ? {
+          ...(q.from ? { gte: istInstant(q.from, 0) } : {}),
+          ...(q.to ? { lt: istInstant(addDays(q.to, 1), 0) } : {}),
+        }
+      : undefined;
   const rows = await prisma.billingInvoice.findMany({
-    where: { patientId: q.patientId, status: q.status },
+    where: {
+      patientId: q.patientId,
+      status: q.status,
+      createdAt,
+      ...(q.mode ? { payments: { some: { mode: q.mode, status: 'CONFIRMED' } } } : {}),
+      ...(q.cashierId
+        ? { OR: [{ createdById: q.cashierId }, { payments: { some: { receivedById: q.cashierId } } }] }
+        : {}),
+    },
     orderBy: { createdAt: 'desc' },
     take: q.limit,
   });
@@ -364,22 +384,33 @@ function requireDraft(i: InvoicePlain) {
   if (i.status === 'CANCELLED') throw invoiceCancelled();
 }
 
+/** The discount to apply: on the bill, and per line (`lines` left out: keep each line's stored discount). */
+type DiscountPlan = { bill: number; lines?: ReadonlyMap<string, number> };
+
 /**
- * Recomputes a draft from its lines and bill discount (rules.billTotals) and stores the line and bill totals.
- * Only lines whose numbers changed are written.
+ * Recomputes a draft from its lines and discounts (rules.billTotals) and stores the line and bill totals.
+ * Only lines whose numbers changed are written; a line's own discount is written with its totals in one UPDATE, so
+ * the CHECKs (line discount within the line's discount, taxable = gross - discount) hold at every moment.
  */
-async function recompute(tx: Tx, invoiceId: string, discount: number) {
+async function recompute(tx: Tx, invoiceId: string, plan: DiscountPlan) {
   const lines = await tx.billingInvoiceLine.findMany({ where: { invoiceId }, orderBy: { sortOrder: 'asc' } });
+  const own = lines.map((l) => (plan.lines ? (plan.lines.get(l.id) ?? 0) : n(l.lineDiscount)));
   const t = billTotals(
-    lines.map((l) => ({ qty: l.qty, rate: n(l.rate), gstRateBp: l.gstRateBp })),
-    discount,
+    lines.map((l, k) => ({ qty: l.qty, rate: n(l.rate), gstRateBp: l.gstRateBp, lineDiscount: own[k] })),
+    plan.bill,
   );
   for (const [k, l] of lines.entries()) {
     const c = t.lines[k]!;
-    if (n(l.discount) === c.discount && n(l.gst) === c.gst && n(l.amount) === c.amount) continue;
+    const same =
+      n(l.lineDiscount) === own[k] &&
+      n(l.discount) === c.discount &&
+      n(l.gst) === c.gst &&
+      n(l.amount) === c.amount;
+    if (same) continue;
     await tx.billingInvoiceLine.update({
       where: { id: l.id },
       data: {
+        lineDiscount: BigInt(own[k]!),
         discount: BigInt(c.discount),
         taxable: BigInt(c.taxable),
         gst: BigInt(c.gst),
@@ -392,6 +423,7 @@ async function recompute(tx: Tx, invoiceId: string, discount: number) {
     data: {
       gross: BigInt(t.gross),
       discount: BigInt(t.discount),
+      billDiscount: BigInt(plan.bill),
       taxable: BigInt(t.taxable),
       gst: BigInt(t.gst),
       roundOff: BigInt(t.roundOff),
@@ -522,7 +554,7 @@ export async function createInvoice(input: In<typeof S.CreateInvoice>, meta: Met
       ...charges.map((charge) => ({ kind: 'charge' as const, charge })),
       ...services.map((service, i) => ({ kind: 'service' as const, service, qty: input.services[i]!.qty })),
     ]);
-    await recompute(tx, created.id, 0);
+    await recompute(tx, created.id, { bill: 0 });
     const after = await snapshotNow(tx, created.id);
     await audit(tx, { ...meta, action: 'create', entity: 'billing_invoice', entityId: created.id, after });
     return created.id;
@@ -534,13 +566,14 @@ export async function createInvoice(input: In<typeof S.CreateInvoice>, meta: Met
  * Line changes remove the bill discount: it was given (or approved) for the old total, and keeping the amount on
  * a smaller bill would raise its percentage past the limit without anyone checking.
  */
-async function dropDiscount(tx: Tx, i: InvoicePlain) {
-  if (i.discount === 0n && !i.discountReason) return 0;
+async function dropDiscount(tx: Tx, i: InvoicePlain): Promise<DiscountPlan> {
+  const none = { bill: 0, lines: new Map<string, number>() };
+  if (i.discount === 0n && !i.discountReason) return none;
   await tx.billingInvoice.update({
     where: { id: i.id },
     data: { discountReason: null, discountNote: null, discountById: null, discountApprovedById: null },
   });
-  return 0;
+  return none;
 }
 
 export async function addLine(id: string, input: In<typeof S.AddLine>, meta: Meta) {
@@ -595,6 +628,86 @@ export async function removeLine(id: string, lineId: string, meta: Meta) {
   return getInvoice(id);
 }
 
+/** Changes the qty of a rate-list line. A charge line keeps what its module sent (422 LINE_QTY_FIXED). */
+export async function updateLine(id: string, lineId: string, input: In<typeof S.UpdateLine>, meta: Meta) {
+  await prisma.$transaction(async (tx) => {
+    const inv = await lockInvoice(tx, id);
+    requireDraft(inv);
+    if (inv.discountRequests.length) throw discountPending();
+    const line = inv.lines.find((l) => l.id === lineId);
+    if (!line) throw notFound('LINE_NOT_FOUND', 'This line is not on the bill.');
+    if (line.chargeId) {
+      throw unprocessable(
+        'LINE_QTY_FIXED',
+        'This line comes from a service given; its qty cannot change here.',
+        [{ path: 'body.qty', message: 'Fixed by the source' }],
+      );
+    }
+    const before = snapshot(inv);
+    const plan = await dropDiscount(tx, inv);
+    // One UPDATE keeps the CHECKs true (gross = qty x rate, taxable = gross - discount); recompute fills in GST.
+    const gross = BigInt(input.qty) * line.rate;
+    await tx.billingInvoiceLine.update({
+      where: { id: lineId },
+      data: { qty: input.qty, gross, lineDiscount: 0n, discount: 0n, taxable: gross, gst: 0n, amount: gross },
+    });
+    await recompute(tx, id, plan);
+    const after = await snapshotNow(tx, id);
+    await audit(tx, {
+      ...meta,
+      action: 'update_line',
+      entity: 'billing_invoice',
+      entityId: id,
+      before,
+      after,
+    });
+  });
+  return getInvoice(id);
+}
+
+/** Who did what to a bill, oldest first: the bill, its charges, discount requests, payments and refunds. */
+export async function invoiceAudit(id: string) {
+  const inv = await prisma.billingInvoice.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      lines: { select: { chargeId: true } },
+      payments: { select: { id: true } },
+      refunds: { select: { id: true } },
+      discountRequests: { select: { id: true } },
+    },
+  });
+  if (!inv) throw invoiceNotFound();
+  const rows = await auditTrail(prisma, [
+    { entity: 'billing_invoice', ids: [inv.id] },
+    { entity: 'billing_charge', ids: inv.lines.flatMap((l) => (l.chargeId ? [l.chargeId] : [])) },
+    { entity: 'billing_discount_request', ids: inv.discountRequests.map((r) => r.id) },
+    { entity: 'billing_payment', ids: inv.payments.map((p) => p.id) },
+    { entity: 'billing_refund', ids: inv.refunds.map((r) => r.id) },
+  ]);
+  const names = await userNames(rows.flatMap((r) => (r.actorId ? [r.actorId] : [])));
+  return {
+    items: rows.map((r) => ({
+      id: r.id,
+      at: iso(r.at),
+      action: r.action,
+      entity: r.entity,
+      entityId: r.entityId,
+      actor: r.actorId ? { id: r.actorId, name: names.get(r.actorId) ?? 'Unknown user' } : null,
+      note: r.note,
+    })),
+  };
+}
+
+/** Users who have had a cashier shift, by name (the cashier filter of the bills list). */
+export async function listCashiers() {
+  const rows = await prisma.billingCashierShift.findMany({ distinct: ['userId'], select: { userId: true } });
+  const names = await userNames(rows.map((r) => r.userId));
+  return {
+    items: [...names].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name)),
+  };
+}
+
 // ---- discount ---------------------------------------------------------------------------------------------------
 
 /**
@@ -607,9 +720,41 @@ async function limitOf(actor: Actor, canDiscount: boolean) {
 }
 
 /**
- * Bill discount (spec W6 / BR-09). Within the user's limit it applies at once (status 200). Above it: 403
- * APPROVAL_LIMIT, or with requestApproval a pending request (status 202) that another user decides.
- * Amount 0 removes the discount.
+ * Checks a discount proposal against the bill: every line exists, a line discount is at most its line, the bill
+ * part at most what the line discounts leave. Returns the per-line map and the total.
+ */
+function checkProposal(inv: InvoiceRow, input: { amount: number; lines: readonly LineAmount[] }) {
+  const lines = new Map<string, number>();
+  for (const [k, l] of input.lines.entries()) {
+    const line = inv.lines.find((x) => x.id === l.lineId);
+    if (!line) {
+      throw unprocessable('LINE_NOT_FOUND', 'A discounted line is not on this bill.', [
+        { path: `body.lines.${k}.lineId`, message: 'Not on this bill' },
+      ]);
+    }
+    const sum = (lines.get(l.lineId) ?? 0) + l.amount;
+    if (sum > n(line.gross)) {
+      throw unprocessable(
+        'DISCOUNT_EXCEEDS_LINE',
+        `The discount on ${line.description} is more than the line.`,
+        [{ path: `body.lines.${k}.amount`, message: 'More than the line' }],
+      );
+    }
+    if (sum > 0) lines.set(l.lineId, sum);
+  }
+  const lineTotal = [...lines.values()].reduce((a, b) => a + b, 0);
+  if (input.amount > n(inv.gross) - lineTotal) {
+    throw unprocessable('DISCOUNT_EXCEEDS_TOTAL', 'The discount is more than the bill.', [
+      { path: 'body.amount', message: 'More than the bill' },
+    ]);
+  }
+  return { lines, total: input.amount + lineTotal };
+}
+
+/**
+ * Bill and line discounts (spec W6 / BR-09), set together. Within the user's limit (on the total) it applies at
+ * once (status 200). Above it: 403 APPROVAL_LIMIT, or with requestApproval a pending request (status 202) that
+ * another user decides. All zero removes the discount.
  */
 export async function applyDiscount(
   id: string,
@@ -623,17 +768,12 @@ export async function applyDiscount(
     requireDraft(inv);
     if (inv.discountRequests.length) throw discountPending();
     const gross = n(inv.gross);
-    if (input.amount > gross) {
-      throw unprocessable('DISCOUNT_EXCEEDS_TOTAL', 'The discount is more than the bill.', [
-        { path: 'body.amount', message: 'More than the bill' },
-      ]);
-    }
+    const { lines, total } = checkProposal(inv, input);
     const before = snapshot(inv);
-    const bp = discountBp(input.amount, gross);
+    const bp = discountBp(total, gross);
 
-    if (input.amount === 0) {
-      await dropDiscount(tx, inv);
-      await recompute(tx, id, 0);
+    if (total === 0) {
+      await recompute(tx, id, await dropDiscount(tx, inv));
     } else if (bp <= limit) {
       await tx.billingInvoice.update({
         where: { id },
@@ -644,7 +784,7 @@ export async function applyDiscount(
           discountApprovedById: null,
         },
       });
-      await recompute(tx, id, input.amount);
+      await recompute(tx, id, { bill: input.amount, lines });
     } else if (!input.requestApproval) {
       throw new AppError(
         403,
@@ -657,7 +797,9 @@ export async function applyDiscount(
       const req = await tx.billingDiscountRequest.create({
         data: {
           invoiceId: id,
-          amount: BigInt(input.amount),
+          amount: BigInt(total),
+          billAmount: BigInt(input.amount),
+          lines: [...lines].map(([lineId, amount]) => ({ lineId, amount })),
           basisPoints: bp,
           reason: input.reason,
           note: input.note ?? null,
@@ -733,7 +875,8 @@ export async function decideDiscount(
           discountApprovedById: actor.id,
         },
       });
-      await recompute(tx, inv.id, n(req.amount));
+      const lines = new Map(((req.lines ?? []) as LineAmount[]).map((l) => [l.lineId, l.amount]));
+      await recompute(tx, inv.id, { bill: n(req.billAmount), lines });
     }
     await audit(tx, {
       ...meta,

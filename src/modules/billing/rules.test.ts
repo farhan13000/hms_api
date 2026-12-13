@@ -82,6 +82,32 @@ describe('billTotals', () => {
     expect(t).toMatchObject({ taxable: 0, gst: 0, net: 0, roundOff: 0 });
   });
 
+  it('line discounts first, then the bill discount spread over what is left', () => {
+    const t = billTotals(
+      [
+        { qty: 1, rate: 10_000, gstRateBp: 0, lineDiscount: 2_000 },
+        { qty: 1, rate: 10_000, gstRateBp: 1800 },
+      ],
+      1_800,
+    );
+    // bases 8000 and 10000 → bill discount 1800 splits 800 / 1000
+    expect(t.lines.map((l) => l.discount)).toEqual([2_800, 1_000]);
+    expect(t.lines[1]).toMatchObject({ taxable: 9_000, gst: 1_620 });
+    expect(t).toMatchObject({
+      gross: 20_000,
+      discount: 3_800,
+      taxable: 16_200,
+      gst: 1_620,
+      net: 17_800,
+      roundOff: -20,
+    });
+  });
+
+  it('refuses a line discount above its line, and a bill discount above what lines leave', () => {
+    expect(() => billTotals([{ qty: 1, rate: 100, gstRateBp: 0, lineDiscount: 101 }])).toThrow(RangeError);
+    expect(() => billTotals([{ qty: 1, rate: 100, gstRateBp: 0, lineDiscount: 60 }], 41)).toThrow(RangeError);
+  });
+
   it('refuses a discount above the gross', () => {
     expect(() => billTotals([{ qty: 1, rate: 100, gstRateBp: 0 }], 101)).toThrow(RangeError);
   });

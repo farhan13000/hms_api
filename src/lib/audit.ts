@@ -55,3 +55,34 @@ export const auditMeta = (req: AuditRequest) => ({
   ip: req.ip ?? null,
   requestId: req.requestId,
 });
+
+/**
+ * The audit rows of some records, oldest first, for a history panel (e.g. a bill with its payments and refunds).
+ * Read-only; `before` / `after` stay in the table (only a reason or note is passed on).
+ */
+export async function auditTrail(db: Tx, refs: readonly { entity: string; ids: readonly string[] }[]) {
+  const or = refs
+    .filter((r) => r.ids.length)
+    .map((r) => ({ entity: r.entity, entityId: { in: [...r.ids] } }));
+  if (!or.length) return [];
+  const rows = await db.auditLog.findMany({ where: { OR: or }, orderBy: { at: 'asc' }, take: 500 });
+  return rows.map((r) => ({
+    id: r.id,
+    at: r.at,
+    action: r.action,
+    entity: r.entity,
+    entityId: r.entityId,
+    actorId: r.actorId,
+    note: noteOf(r.after),
+  }));
+}
+
+/** A reason or note written with the change, if the "after" state has one. */
+function noteOf(after: unknown): string | null {
+  if (!after || typeof after !== 'object') return null;
+  const a = after as Record<string, unknown>;
+  for (const k of ['cancelReason', 'decisionNote', 'differenceReason', 'reason', 'note']) {
+    if (typeof a[k] === 'string' && a[k]) return a[k];
+  }
+  return null;
+}

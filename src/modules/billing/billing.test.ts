@@ -12,7 +12,7 @@ import {
 import { bodyOf, makeApp, problemOf } from '../../../test/make-app.js';
 import { newId } from '../../lib/ids.js';
 import { prisma } from '../../lib/prisma.js';
-import { stringToDbDate } from '../../lib/time.js';
+import { addDays, dateIST, stringToDbDate } from '../../lib/time.js';
 import { authRouter } from '../auth/routes.js';
 import { ensureCashPayerType } from '../masters/seed.js';
 import { ensureDefaultSeries } from '../numbering/service.js';
@@ -37,7 +37,17 @@ type Totals = {
   refunded: number;
   due: number;
 };
-type Line = { id: string; chargeId: string | null; discount: number; gst: number; amount: number };
+type Line = {
+  id: string;
+  chargeId: string | null;
+  serviceId: string | null;
+  qty: number;
+  gross: number;
+  lineDiscount: number;
+  discount: number;
+  gst: number;
+  amount: number;
+};
 type Invoice = {
   id: string;
   invoiceNo: string | null;
@@ -79,6 +89,8 @@ const get = (path: string, who: LoggedIn = cashier) => request(app).get(path).se
 const post = (path: string, body: object = {}, who: LoggedIn = cashier, key = newId()) =>
   request(app).post(path).set(as(who)).set('Idempotency-Key', key).send(body);
 const del = (path: string, who: LoggedIn = cashier) => request(app).delete(path).set(as(who));
+const patch = (path: string, body: object, who: LoggedIn = cashier) =>
+  request(app).patch(path).set(as(who)).send(body);
 /** A PDF response as bytes. */
 const getPdf = (path: string, who: LoggedIn = cashier) =>
   get(path, who)
@@ -405,6 +417,219 @@ describe('discounts', () => {
       422,
       'DISCOUNT_EXCEEDS_TOTAL',
     );
+  });
+});
+
+describe('line discounts', () => {
+  it('discounts single lines and the bill together; the role limit counts both', async () => {
+    const p = await newPatient();
+    const inv = await draft({
+      patientId: p.id,
+      services: [
+        { serviceId: consult.id, qty: 10 }, // ₹3,000 exempt
+        { serviceId: dressing.id, qty: 1 }, // ₹100.45 + 18 %
+      ],
+    });
+    const consultLine = inv.lines.find((l) => l.serviceId === consult.id)!;
+    const dressingLine = inv.lines.find((l) => l.serviceId === dressing.id)!;
+    const url = `/billing/invoices/${inv.id}/discount`;
+
+    const lineOnly = ok<Invoice>(
+      await post(
+        url,
+        { amount: 0, lines: [{ lineId: consultLine.id, amount: 20_000 }], reason: 'STAFF' },
+        exec,
+      ),
+    );
+    const c1 = lineOnly.lines.find((l) => l.id === consultLine.id)!;
+    expect(c1).toMatchObject({ lineDiscount: 20_000, discount: 20_000, amount: 280_000 });
+    expect(lineOnly.lines.find((l) => l.id === dressingLine.id)).toMatchObject({
+      lineDiscount: 0,
+      discount: 0,
+    });
+    expect(lineOnly.totals.discount).toBe(20_000);
+
+    // ₹200 on the line + ₹100 on the bill: the bill share is spread over what is left of every line
+    const both = ok<Invoice>(
+      await post(
+        url,
+        { amount: 10_000, lines: [{ lineId: consultLine.id, amount: 20_000 }], reason: 'STAFF' },
+        exec,
+      ),
+    );
+    expect(both.totals.discount).toBe(30_000);
+    expect(both.lines.reduce((a, l) => a + l.discount, 0)).toBe(30_000);
+    const c2 = both.lines.find((l) => l.id === consultLine.id)!;
+    expect(c2.lineDiscount).toBe(20_000);
+    expect(c2.discount).toBeGreaterThan(20_000);
+    expect(both.lines.find((l) => l.id === dressingLine.id)!.discount).toBeGreaterThan(0);
+
+    // the same line twice counts as one total; a line that is not on the bill
+    fails(
+      await post(
+        url,
+        {
+          amount: 0,
+          lines: [
+            { lineId: dressingLine.id, amount: 6_000 },
+            { lineId: dressingLine.id, amount: 6_000 },
+          ],
+          reason: 'STAFF',
+        },
+        exec,
+      ),
+      422,
+      'DISCOUNT_EXCEEDS_LINE',
+    );
+    fails(
+      await post(url, { amount: 0, lines: [{ lineId: newId(), amount: 100 }], reason: 'STAFF' }, exec),
+      422,
+      'LINE_NOT_FOUND',
+    );
+    // bill share above what the lines leave
+    fails(
+      await post(
+        url,
+        { amount: 300_000, lines: [{ lineId: consultLine.id, amount: 20_000 }], reason: 'STAFF' },
+        exec,
+      ),
+      422,
+      'DISCOUNT_EXCEEDS_TOTAL',
+    );
+
+    // above 10 % in total → a request that keeps the line split, applied as asked when approved
+    const pending = ok<Invoice>(
+      await post(
+        url,
+        {
+          amount: 15_000,
+          lines: [{ lineId: consultLine.id, amount: 30_000 }],
+          reason: 'HARDSHIP',
+          requestApproval: true,
+        },
+        exec,
+      ),
+      202,
+    );
+    const requests = ok<{ items: { id: string; amount: number; billAmount: number; lines: unknown[] }[] }>(
+      await get('/billing/discount-requests', accounts),
+    );
+    expect(requests.items.find((r) => r.id === pending.pendingDiscount!.id)).toMatchObject({
+      amount: 45_000,
+      billAmount: 15_000,
+      lines: [{ lineId: consultLine.id, amount: 30_000 }],
+    });
+    ok(
+      await post(
+        `/billing/discount-requests/${pending.pendingDiscount!.id}/decide`,
+        { approve: true },
+        accounts,
+      ),
+    );
+    const approved = ok<Invoice>(await get(`/billing/invoices/${inv.id}`));
+    expect(approved.totals.discount).toBe(45_000);
+    expect(approved.lines.find((l) => l.id === consultLine.id)!.lineDiscount).toBe(30_000);
+
+    // all zero removes it
+    const none = ok<Invoice>(await post(url, { amount: 0, reason: 'STAFF' }, exec));
+    expect(none.totals.discount).toBe(0);
+    expect(none.lines.every((l) => l.lineDiscount === 0 && l.discount === 0)).toBe(true);
+  });
+
+  it('changes the qty of a rate-list line while draft (dropping any discount); charge lines keep theirs', async () => {
+    const p = await newPatient();
+    const c = await charge(p.id, 50_000);
+    const inv = await draft({
+      patientId: p.id,
+      chargeIds: [c.id],
+      services: [{ serviceId: dressing.id, qty: 1 }],
+    });
+    const dressingLine = inv.lines.find((l) => l.serviceId === dressing.id)!;
+    const chargeLine = inv.lines.find((l) => l.chargeId === c.id)!;
+    ok(await post(`/billing/invoices/${inv.id}/discount`, { amount: 5_000, reason: 'STAFF' }, exec));
+
+    const three = ok<Invoice>(
+      await patch(`/billing/invoices/${inv.id}/lines/${dressingLine.id}`, { qty: 3 }),
+    );
+    const line = three.lines.find((l) => l.id === dressingLine.id)!;
+    expect(line).toMatchObject({ qty: 3, gross: 30_135, discount: 0 });
+    expect(line.gst).toBe(5_424); // 18 % of ₹301.35, half-up
+    expect(three.totals.discount).toBe(0);
+    expect(three.discount).toBeNull();
+
+    fails(
+      await patch(`/billing/invoices/${inv.id}/lines/${chargeLine.id}`, { qty: 2 }),
+      422,
+      'LINE_QTY_FIXED',
+    );
+    fails(await patch(`/billing/invoices/${inv.id}/lines/${newId()}`, { qty: 2 }), 404, 'LINE_NOT_FOUND');
+    expect((await patch(`/billing/invoices/${inv.id}/lines/${dressingLine.id}`, { qty: 0 })).status).toBe(
+      422,
+    );
+    expect(
+      (await patch(`/billing/invoices/${inv.id}/lines/${dressingLine.id}`, { qty: 2 }, reception)).status,
+    ).toBe(403);
+
+    await finalize(inv.id);
+    fails(
+      await patch(`/billing/invoices/${inv.id}/lines/${dressingLine.id}`, { qty: 2 }),
+      409,
+      'INVOICE_FINAL',
+    );
+  });
+});
+
+describe('bills list, audit trail and cashiers', () => {
+  it('filters bills by date, payment mode and cashier', async () => {
+    const a = await finalBill();
+    ok(await pay(a.id, 30_000, 'UPI'), 201);
+    const b = await finalBill();
+    ok(await pay(b.id, 30_000, 'CASH'), 201);
+    const list = async (q: string) =>
+      ok<{ items: { id: string }[] }>(await get(`/billing/invoices?limit=200&${q}`)).items.map((i) => i.id);
+
+    const today = dateIST();
+    const upi = await list(`mode=UPI&from=${today}&to=${today}`);
+    expect(upi).toContain(a.id);
+    expect(upi).not.toContain(b.id);
+    expect(await list(`patientId=${b.patientId}&mode=CASH`)).toEqual([b.id]);
+    expect(await list(`patientId=${b.patientId}&cashierId=${cashierId}`)).toEqual([b.id]);
+    expect(await list(`patientId=${b.patientId}&cashierId=${newId()}`)).toEqual([]);
+    expect(await list(`patientId=${b.patientId}&from=${addDays(today, 1)}`)).toEqual([]);
+    expect(await list(`patientId=${b.patientId}&to=${addDays(today, -1)}`)).toEqual([]);
+    expect((await get(`/billing/invoices?from=${today}&to=${addDays(today, -1)}`)).status).toBe(422);
+  });
+
+  it('shows who did what to a bill, oldest first, with names', async () => {
+    const p = await newPatient();
+    const c = await charge(p.id, 30_000);
+    const inv = await draft({ patientId: p.id, chargeIds: [c.id] });
+    ok(await post(`/billing/invoices/${inv.id}/discount`, { amount: 1_000, reason: 'STAFF' }, exec));
+    await finalize(inv.id);
+    ok(await pay(inv.id, 29_000), 201);
+
+    const trail = ok<{
+      items: { action: string; entity: string; actor: { id: string; name: string } | null; at: string }[];
+    }>(await get(`/billing/invoices/${inv.id}/audit`, reception));
+    const steps = trail.items.map((r) => `${r.entity}:${r.action}`);
+    expect(steps).toEqual(
+      expect.arrayContaining([
+        'billing_invoice:create',
+        'billing_invoice:discount',
+        'billing_invoice:finalize',
+        'billing_payment:create',
+      ]),
+    );
+    expect(steps.indexOf('billing_invoice:create')).toBeLessThan(steps.indexOf('billing_payment:create'));
+    expect([...trail.items].map((r) => r.at)).toEqual(trail.items.map((r) => r.at).sort());
+    const created = trail.items.find((r) => r.action === 'create' && r.entity === 'billing_invoice')!;
+    expect(created.actor).toEqual({ id: cashierId, name: 'Test User' });
+    fails(await get(`/billing/invoices/${newId()}/audit`), 404, 'INVOICE_NOT_FOUND');
+  });
+
+  it('lists users who have had a cashier shift', async () => {
+    const res = ok<{ items: { id: string; name: string }[] }>(await get('/billing/cashiers', reception));
+    expect(res.items).toContainEqual({ id: cashierId, name: 'Test User' });
   });
 });
 

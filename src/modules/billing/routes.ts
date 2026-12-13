@@ -64,6 +64,25 @@ billingRouter.delete(
     res.json(await billing.removeLine(req.params.id, req.params.lineId, meta(req)));
   },
 );
+billingRouter.patch(
+  '/billing/invoices/:id/lines/:lineId',
+  ...create,
+  validate({ params: S.LineParams, body: S.UpdateLine }),
+  async (req, res) => {
+    res.json(await billing.updateLine(req.params.id, req.params.lineId, req.body, meta(req)));
+  },
+);
+billingRouter.get(
+  '/billing/invoices/:id/audit',
+  ...view,
+  validate({ params: S.IdParams }),
+  async (req, res) => {
+    res.json(await billing.invoiceAudit(req.params.id));
+  },
+);
+billingRouter.get('/billing/cashiers', ...view, async (_req, res) => {
+  res.json(await billing.listCashiers());
+});
 // Anyone who makes bills may ask for a discount; giving one within the role's limit needs billing.discount.
 billingRouter.post(
   '/billing/invoices/:id/discount',

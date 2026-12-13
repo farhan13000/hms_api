@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { problemResponses, registry } from '../../lib/openapi.js';
 
 const DateTime = z.string().openapi({ format: 'date-time' });
+const IsoDate = z.iso.date().openapi({ description: 'YYYY-MM-DD', example: '2027-01-04' });
 const Uuid = z.uuid();
 /** Paise as a whole number (₹1 = 100). */
 const Paise = z
@@ -103,7 +104,14 @@ export const AddLine = registry.register(
 export const ApplyDiscount = registry.register(
   'ApplyBillingDiscountRequest',
   z.object({
-    amount: Paise.openapi({ description: 'Bill discount in paise; 0 removes the discount' }),
+    amount: Paise.openapi({
+      description: 'Bill-level discount in paise, spread over the lines after their own discounts',
+    }),
+    lines: z
+      .array(z.object({ lineId: Uuid, amount: Paise }))
+      .max(100)
+      .default([])
+      .openapi({ description: 'Discounts on single lines; lines not listed get none' }),
     reason: DiscountReason,
     note: Note,
     requestApproval: z.boolean().default(false).openapi({
@@ -112,12 +120,19 @@ export const ApplyDiscount = registry.register(
     }),
   }),
 );
+export const UpdateLine = registry.register('UpdateBillingLineRequest', z.object({ qty: Qty }));
 export const CancelInvoice = registry.register('CancelBillingInvoiceRequest', z.object({ reason: Reason }));
-export const InvoiceListQuery = z.object({
-  patientId: Uuid.optional(),
-  status: InvoiceStatus.optional(),
-  limit: z.coerce.number().int().min(1).max(200).default(50),
-});
+export const InvoiceListQuery = z
+  .object({
+    patientId: Uuid.optional(),
+    status: InvoiceStatus.optional(),
+    from: IsoDate.optional().openapi({ description: 'Made on or after this IST date (YYYY-MM-DD)' }),
+    to: IsoDate.optional().openapi({ description: 'Made on or before this IST date (YYYY-MM-DD)' }),
+    mode: PaymentMode.optional().openapi({ description: 'Has a confirmed payment in this mode' }),
+    cashierId: Uuid.optional().openapi({ description: 'Made by this user or with a payment taken by them' }),
+    limit: z.coerce.number().int().min(1).max(200).default(50),
+  })
+  .refine((q) => !q.from || !q.to || q.from <= q.to, { message: 'from is after to', path: ['from'] });
 
 const InvoiceLine = z.object({
   id: Uuid,
@@ -128,7 +143,8 @@ const InvoiceLine = z.object({
   qty: z.number().int(),
   rate: Paise,
   gross: Paise,
-  discount: Paise,
+  lineDiscount: Paise.openapi({ description: "The line's own discount" }),
+  discount: Paise.openapi({ description: 'lineDiscount + its share of the bill discount' }),
   taxable: Paise,
   gstRateBp: z.number().int(),
   gst: Paise,
@@ -150,7 +166,9 @@ export const DiscountRequest = registry.register(
   z.object({
     id: Uuid,
     invoiceId: Uuid,
-    amount: Paise,
+    amount: Paise.openapi({ description: 'Total asked for: bill + lines' }),
+    billAmount: Paise,
+    lines: z.array(z.object({ lineId: Uuid, amount: Paise })),
     basisPoints: z.number().int().openapi({ description: 'Share of the gross, rounded up (1001 = 10.01 %)' }),
     reason: DiscountReason,
     note: z.string().nullable(),
@@ -329,6 +347,20 @@ export const Shift = registry.register(
 );
 export const CurrentShift = registry.register('BillingCurrentShift', z.object({ shift: Shift.nullable() }));
 
+// ---- history ---------------------------------------------------------------------------------------------------
+export const AuditEntry = registry.register(
+  'BillingAuditEntry',
+  z.object({
+    id: Uuid,
+    at: DateTime,
+    action: z.string().openapi({ example: 'finalize' }),
+    entity: z.string().openapi({ example: 'billing_invoice' }),
+    entityId: z.string(),
+    actor: z.object({ id: Uuid, name: z.string() }).nullable(),
+    note: z.string().nullable().openapi({ description: 'Reason or note written with the change' }),
+  }),
+);
+
 // ---- OpenAPI paths ----------------------------------------------------------------------------------------------
 const json = (schema: z.ZodType) => ({ content: { 'application/json': { schema } } });
 const pdf = {
@@ -337,7 +369,7 @@ const pdf = {
 const auth = [{ bearerAuth: [] }];
 const tags = ['billing'];
 const idem = z.object({ 'Idempotency-Key': z.string().min(8).max(255) });
-type Method = 'get' | 'post' | 'delete';
+type Method = 'get' | 'post' | 'patch' | 'delete';
 function path(
   method: Method,
   p: string,
@@ -427,16 +459,52 @@ path(
     errors: [401, 403, 404, 409, 422],
   },
 );
-path('post', '/billing/invoices/{id}/discount', 'applyBillingDiscount', 'Bill discount (draft only)', {
-  description:
-    'Within the limit of your role (setting billing.discountLimitBp): applied at once (200). Above it: 403 ' +
-    'APPROVAL_LIMIT, or with requestApproval: true a pending request (202) that a user with ' +
-    'billing.discount.approve and a high enough limit decides. Amount 0 removes the discount.',
-  request: { params: IdParams, body: json(ApplyDiscount) },
-  ok: [200, 'Bill', Invoice],
-  extra: { 202: { description: 'Sent for approval', ...json(Invoice) } },
-  errors: [401, 403, 404, 409, 422],
+path(
+  'patch',
+  '/billing/invoices/{id}/lines/{lineId}',
+  'updateBillingInvoiceLine',
+  'Change the qty of a line (draft only)',
+  {
+    description:
+      'Rate-list lines only (a charge keeps the qty its module sent: 422 LINE_QTY_FIXED). Removes the discount.',
+    request: { params: LineParams, body: json(UpdateLine) },
+    ok: [200, 'Bill', Invoice],
+    errors: [401, 403, 404, 409, 422],
+  },
+);
+path(
+  'get',
+  '/billing/invoices/{id}/audit',
+  'getBillingInvoiceAudit',
+  'Who did what to a bill, oldest first',
+  {
+    description: "The bill, its lines' charges, discount requests, payments and refunds.",
+    request: { params: IdParams },
+    ok: [200, 'History', z.object({ items: z.array(AuditEntry) })],
+    errors: [401, 403, 404],
+  },
+);
+path('get', '/billing/cashiers', 'listBillingCashiers', 'Users who have had a cashier shift (bill filters)', {
+  ok: [200, 'Cashiers', z.object({ items: z.array(z.object({ id: Uuid, name: z.string() })) })],
+  errors: [401, 403],
 });
+path(
+  'post',
+  '/billing/invoices/{id}/discount',
+  'applyBillingDiscount',
+  'Bill and line discounts (draft only)',
+  {
+    description:
+      'Sets the whole discount at once: `amount` on the bill plus `lines` on single lines. Within the limit of your ' +
+      'role (setting billing.discountLimitBp, on the total): applied at once (200). Above it: 403 APPROVAL_LIMIT, ' +
+      'or with requestApproval: true a pending request (202) that a user with billing.discount.approve and a high ' +
+      'enough limit decides. All zero removes the discount. 422 DISCOUNT_EXCEEDS_LINE / DISCOUNT_EXCEEDS_TOTAL.',
+    request: { params: IdParams, body: json(ApplyDiscount) },
+    ok: [200, 'Bill', Invoice],
+    extra: { 202: { description: 'Sent for approval', ...json(Invoice) } },
+    errors: [401, 403, 404, 409, 422],
+  },
+);
 path(
   'post',
   '/billing/invoices/{id}/finalize',

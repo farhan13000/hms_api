@@ -793,8 +793,10 @@ model BillingInvoice {
   status               BillingInvoiceStatus     @default(DRAFT)
   /// sum of qty x rate
   gross                BigInt                   @default(0) @map("gross_paise")
-  /// bill discount, spread over the lines
+  /// all discounts: line discounts + the bill discount spread over the lines
   discount             BigInt                   @default(0) @map("discount_paise")
+  /// the bill-level part of the discount (the rest are line discounts); discount = line discounts + this
+  billDiscount         BigInt                   @default(0) @map("bill_discount_paise")
   taxable              BigInt                   @default(0) @map("taxable_paise")
   gst                  BigInt                   @default(0) @map("gst_paise")
   /// net minus (taxable + gst): the bill total is rounded to the rupee
@@ -831,24 +833,26 @@ model BillingInvoice {
 
 /// A bill line: a copy of the charge or master service at the time it was added (later rate changes do not touch it).
 model BillingInvoiceLine {
-  id          String         @id @default(uuid(7)) @db.Uuid
-  invoiceId   String         @map("invoice_id") @db.Uuid
-  invoice     BillingInvoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
-  chargeId    String?        @map("charge_id") @db.Uuid
-  charge      BillingCharge? @relation(fields: [chargeId], references: [id], onDelete: Restrict)
-  serviceId   String?        @map("service_id") @db.Uuid
-  description String
-  hsnSac      String?        @map("hsn_sac")
-  qty         Int
-  rate        BigInt         @map("rate_paise")
-  gross       BigInt         @map("gross_paise")
-  discount    BigInt         @default(0) @map("discount_paise")
-  taxable     BigInt         @map("taxable_paise")
-  gstRateBp   Int            @map("gst_rate_bp")
-  gst         BigInt         @map("gst_paise")
-  amount      BigInt         @map("amount_paise")
-  sortOrder   Int            @map("sort_order")
-  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  id           String         @id @default(uuid(7)) @db.Uuid
+  invoiceId    String         @map("invoice_id") @db.Uuid
+  invoice      BillingInvoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  chargeId     String?        @map("charge_id") @db.Uuid
+  charge       BillingCharge? @relation(fields: [chargeId], references: [id], onDelete: Restrict)
+  serviceId    String?        @map("service_id") @db.Uuid
+  description  String
+  hsnSac       String?        @map("hsn_sac")
+  qty          Int
+  rate         BigInt         @map("rate_paise")
+  gross        BigInt         @map("gross_paise")
+  /// this line's own discount (paise); `discount` = this + the line's share of the bill discount
+  lineDiscount BigInt         @default(0) @map("line_discount_paise")
+  discount     BigInt         @default(0) @map("discount_paise")
+  taxable      BigInt         @map("taxable_paise")
+  gstRateBp    Int            @map("gst_rate_bp")
+  gst          BigInt         @map("gst_paise")
+  amount       BigInt         @map("amount_paise")
+  sortOrder    Int            @map("sort_order")
+  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@index([invoiceId, sortOrder])
   @@index([chargeId])
@@ -860,8 +864,13 @@ model BillingDiscountRequest {
   id            String                @id @default(uuid(7)) @db.Uuid
   invoiceId     String                @map("invoice_id") @db.Uuid
   invoice       BillingInvoice        @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  /// the bill-level part asked for
+  billAmount    BigInt                @default(0) @map("bill_amount_paise")
+  /// line discounts asked for: [{"lineId": "...", "amount": 1000}]
+  lines         Json                  @default("[]")
+  /// total asked for: bill + lines
   amount        BigInt                @map("amount_paise")
-  /// amount as a share of the gross, rounded up (1001 = 10.01 %)
+  /// the total as a share of the gross, rounded up (1001 = 10.01 %)
   basisPoints   Int                   @map("basis_points")
   reason        BillingDiscountReason
   note          String?

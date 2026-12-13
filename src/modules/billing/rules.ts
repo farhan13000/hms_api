@@ -7,7 +7,8 @@
 
 import { assertPaise, sum } from '../../lib/money.js';
 
-export type LineInput = { qty: number; rate: number; gstRateBp: number };
+/** lineDiscount: the line's own discount in paise (0 when left out). */
+export type LineInput = { qty: number; rate: number; gstRateBp: number; lineDiscount?: number };
 export type LineTotals = {
   gross: number;
   discount: number;
@@ -63,28 +64,37 @@ export function spread(total: number, weights: readonly number[]): number[] {
 export const roundToRupee = (paise: number): number => Number(divHalfUp(BigInt(paise), 100n)) * 100;
 
 /**
- * Every total of a bill. The bill discount (paise) must not exceed the gross.
- *   gross_i = qty x rate; discount_i = its share of the bill discount; taxable_i = gross_i - discount_i
+ * Every total of a bill. A line may carry its own discount (`lineDiscount`, at most its gross); the bill discount is
+ * then spread over what is left of each line, so it can never exceed the bill after line discounts.
+ *   gross_i = qty x rate; base_i = gross_i - lineDiscount_i; share_i = its part of the bill discount (by base_i)
+ *   discount_i = lineDiscount_i + share_i; taxable_i = gross_i - discount_i
  *   gst_i = taxable_i x rate, half up; amount_i = taxable_i + gst_i
  *   net = sum(amount_i) rounded to the rupee; roundOff = net - sum(amount_i)  (between -49 and +50 paise)
  */
 export function billTotals(lines: readonly LineInput[], billDiscount = 0): BillTotals {
   const grosses = lines.map((l) => assertPaise(l.qty * l.rate, 'line gross'));
-  const gross = sum(grosses);
-  if (billDiscount < 0 || billDiscount > gross) {
-    throw new RangeError(`discount ${billDiscount} is outside 0..${gross}`);
+  const own = lines.map((l, i) => {
+    const d = l.lineDiscount ?? 0;
+    if (d < 0 || d > grosses[i]!) throw new RangeError(`line discount ${d} is outside 0..${grosses[i]}`);
+    return d;
+  });
+  const bases = grosses.map((g, i) => g - own[i]!);
+  const left = sum(bases);
+  if (billDiscount < 0 || billDiscount > left) {
+    throw new RangeError(`discount ${billDiscount} is outside 0..${left}`);
   }
-  const discounts = spread(billDiscount, grosses);
+  const shares = spread(billDiscount, bases);
   const out = lines.map((l, i) => {
-    const taxable = grosses[i]! - discounts[i]!;
+    const discount = own[i]! + shares[i]!;
+    const taxable = grosses[i]! - discount;
     const gst = percentageBp(taxable, l.gstRateBp);
-    return { gross: grosses[i]!, discount: discounts[i]!, taxable, gst, amount: taxable + gst };
+    return { gross: grosses[i]!, discount, taxable, gst, amount: taxable + gst };
   });
   const exact = sum(out.map((l) => l.amount));
   const net = roundToRupee(exact);
   return {
-    gross,
-    discount: billDiscount,
+    gross: sum(grosses),
+    discount: sum(out.map((l) => l.discount)),
     taxable: sum(out.map((l) => l.taxable)),
     gst: sum(out.map((l) => l.gst)),
     roundOff: net - exact,

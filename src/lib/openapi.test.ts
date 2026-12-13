@@ -133,6 +133,10 @@ describe('OpenAPI', () => {
       ['/billing/shifts/current', 'get', 'getCurrentBillingShift'],
       ['/billing/shifts/current/close', 'post', 'closeBillingShift'],
       ['/billing/shifts/{id}/approve', 'post', 'approveBillingShift'],
+      ['/billing/invoices/{id}/lines/{lineId}', 'patch', 'updateBillingInvoiceLine'],
+      ['/billing/invoices/{id}/audit', 'get', 'getBillingInvoiceAudit'],
+      ['/billing/cashiers', 'get', 'listBillingCashiers'],
+      ['/users/names', 'get', 'getUserNames'],
     ];
     const wrong = expected.filter(([path, method, id]) => doc.paths[path]?.[method]?.operationId !== id);
     expect(wrong).toEqual([]);
