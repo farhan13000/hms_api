@@ -17,7 +17,9 @@ import { mastersRouter } from './modules/masters/routes.js';
 import { numberingRouter } from './modules/numbering/routes.js';
 import { opdRouter } from './modules/opd/routes.js';
 import { patientRouter } from './modules/patient/routes.js';
+import { pharmacyRouter } from './modules/pharmacy/routes.js';
 import { settingsRouter } from './modules/settings/routes.js';
+import { stockRouter } from './modules/stock/routes.js';
 import { usersRouter } from './modules/users/routes.js';
 
 export const app = express();
@@ -45,6 +47,8 @@ api.use(numberingRouter);
 api.use(patientRouter);
 api.use(opdRouter);
 api.use(billingRouter);
+api.use(stockRouter);
+api.use(pharmacyRouter);
 
 api.get('/openapi.json', (_req, res) => {
   res.json(buildOpenApiDocument());

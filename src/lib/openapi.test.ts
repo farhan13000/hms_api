@@ -147,4 +147,43 @@ describe('OpenAPI', () => {
     expect(res.status).toBe(200);
     expect(res.text).toContain('swagger-ui');
   });
+
+  it('lists the A08 stock and pharmacy endpoints', async () => {
+    const doc = bodyOf<Doc>(await request(app).get('/api/v1/openapi.json'));
+    const expected: [string, string, string][] = [
+      ['/stock/items', 'get', 'listStockItems'],
+      ['/stock/items', 'post', 'createStockItem'],
+      ['/stock/items/lookup', 'get', 'lookupStockItem'],
+      ['/stock/items/{id}', 'get', 'getStockItem'],
+      ['/stock/items/{id}', 'patch', 'updateStockItem'],
+      ['/stock/suppliers', 'get', 'listStockSuppliers'],
+      ['/stock/suppliers', 'post', 'createStockSupplier'],
+      ['/stock/suppliers/{id}', 'patch', 'updateStockSupplier'],
+      ['/stock/grns', 'get', 'listStockGrns'],
+      ['/stock/grns', 'post', 'createStockGrn'],
+      ['/stock/grns/{id}', 'get', 'getStockGrn'],
+      ['/stock/grns/{id}', 'put', 'updateStockGrn'],
+      ['/stock/grns/{id}/finalize', 'post', 'finalizeStockGrn'],
+      ['/stock/grns/{id}/cancel', 'post', 'cancelStockGrn'],
+      ['/stock/purchase-returns', 'get', 'listStockPurchaseReturns'],
+      ['/stock/purchase-returns', 'post', 'createStockPurchaseReturn'],
+      ['/stock/adjustments', 'post', 'adjustStock'],
+      ['/stock/write-offs', 'post', 'writeOffExpiredStock'],
+      ['/stock/ledger', 'get', 'listStockLedger'],
+      ['/stock/balances', 'get', 'listStockBalances'],
+      ['/stock/near-expiry', 'get', 'listStockNearExpiry'],
+      ['/stock/expired', 'get', 'listStockExpired'],
+      ['/stock/reorder', 'get', 'listStockReorder'],
+      ['/pharmacy/fefo', 'get', 'getPharmacyFefo'],
+      ['/pharmacy/sales', 'post', 'createPharmacySale'],
+      ['/pharmacy/sales', 'get', 'listPharmacySales'],
+      ['/pharmacy/sales/{id}', 'get', 'getPharmacySale'],
+      ['/pharmacy/sales/{id}/cancel', 'post', 'cancelPharmacySale'],
+      ['/pharmacy/sales/{id}/returns', 'post', 'returnPharmacySale'],
+      ['/pharmacy/h1-register', 'get', 'listPharmacyH1Register'],
+      ['/pharmacy/reports/daily-sales', 'get', 'getPharmacyDailySales'],
+    ];
+    const wrong = expected.filter(([path, method, id]) => doc.paths[path]?.[method]?.operationId !== id);
+    expect(wrong).toEqual([]);
+  });
 });
