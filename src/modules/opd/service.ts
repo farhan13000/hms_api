@@ -3,6 +3,7 @@ import type { z } from 'zod';
 import { Prisma } from '../../generated/prisma/client.js';
 import { audit } from '../../lib/audit.js';
 import { AppError, notFound, unprocessable } from '../../lib/errors.js';
+import { newId } from '../../lib/ids.js';
 import { send as notify } from '../../lib/notify.js';
 import { prisma, type Tx } from '../../lib/prisma.js';
 import {
@@ -475,6 +476,27 @@ async function createVisit(tx: Tx, v: VisitInput, meta: Meta) {
   ]);
   const flags = [...new Set<PriorityFlag>([...v.flags, ...ageFlags(v.patient.ageYears)])];
 
+  // The consultation fee waits at the billing counter (step A07). Same transaction: no visit without its charge;
+  // source OPD + the visit id is unique, so a retried check-in never charges twice. A free visit has no charge.
+  // Written BEFORE the token, with the visit id chosen here, so the token counter row stays locked only briefly.
+  const visitId = newId();
+  if (fee.feePaise > 0) {
+    await addCharge(
+      tx,
+      {
+        patientId: v.patient.id,
+        visitId,
+        description: `${fee.feeKind === 'FOLLOW_UP' ? 'Follow-up consultation' : 'Consultation'}: ${v.doctor.name}`,
+        qty: 1,
+        rate: fee.feePaise,
+        gstRateBp: 0,
+        sourceModule: 'OPD',
+        sourceRef: visitId,
+      },
+      meta,
+    );
+  }
+
   // The token is taken last, so the counter row (which makes other check-ins for this doctor wait) is held only for
   // the insert and the audit row. Two check-ins of the same patient at the same moment both pass the check above;
   // the partial unique index then refuses the second (the caller turns that into 409 DUPLICATE_VISIT), and the
@@ -482,6 +504,7 @@ async function createVisit(tx: Tx, v: VisitInput, meta: Meta) {
   const tokenNo = await nextToken(tx, v.doctor.id, v.day);
   const row = await tx.opdVisit.create({
     data: {
+      id: visitId,
       patientId: v.patient.id,
       doctorId: v.doctor.id,
       departmentId: v.doctor.department.id,
@@ -505,24 +528,6 @@ async function createVisit(tx: Tx, v: VisitInput, meta: Meta) {
     doctors: new Map([[v.doctor.id, v.doctor]]),
   });
   await audit(tx, { ...meta, action: 'create', entity: 'opd_visit', entityId: row.id, after: visit });
-  // The consultation fee waits at the billing counter (step A07). Same transaction: no visit without its charge;
-  // source OPD + the visit id is unique, so a retried check-in never charges twice. A free visit has no charge.
-  if (fee.feePaise > 0) {
-    await addCharge(
-      tx,
-      {
-        patientId: v.patient.id,
-        visitId: row.id,
-        description: `${fee.feeKind === 'FOLLOW_UP' ? 'Follow-up consultation' : 'Consultation'}: ${v.doctor.name}`,
-        qty: 1,
-        rate: fee.feePaise,
-        gstRateBp: 0,
-        sourceModule: 'OPD',
-        sourceRef: row.id,
-      },
-      meta,
-    );
-  }
   return { row, visit };
 }
 
