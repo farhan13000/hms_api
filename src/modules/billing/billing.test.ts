@@ -14,7 +14,7 @@ import { newId } from '../../lib/ids.js';
 import { prisma } from '../../lib/prisma.js';
 import { stringToDbDate } from '../../lib/time.js';
 import { authRouter } from '../auth/routes.js';
-import { ensureCashPayerType } from '../masters/service.js';
+import { ensureCashPayerType } from '../masters/seed.js';
 import { ensureDefaultSeries } from '../numbering/service.js';
 import { opdRouter } from '../opd/routes.js';
 import { billingRouter } from './routes.js';
@@ -401,7 +401,7 @@ describe('discounts', () => {
     const p = await newPatient();
     const inv = await draft({ patientId: p.id, services: [{ serviceId: consult.id, qty: 1 }] });
     fails(
-      await post(`/billing/invoices/${inv.id}/discount`, { amount: 30_001, reason: 'VIP' }, management),
+      await post(`/billing/invoices/${inv.id}/discount`, { amount: 30_001, reason: 'VIP' }, exec),
       422,
       'DISCOUNT_EXCEEDS_TOTAL',
     );

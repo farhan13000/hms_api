@@ -333,6 +333,32 @@ async function lockInvoice(tx: Tx, id: string) {
   return loadInvoice(tx, id);
 }
 
+/** What the audit row keeps of a bill: status, number, totals and lines (no patient details). */
+type Snapshotable = InvoicePlain & { lines: InvoiceRow['lines'] };
+const snapshot = (i: Snapshotable) => ({
+  status: i.status,
+  invoiceNo: i.invoiceNo,
+  totals: totalsOf(i),
+  discount: i.discountReason
+    ? { reason: i.discountReason, byId: i.discountById, approvedById: i.discountApprovedById }
+    : null,
+  lines: i.lines.map((l) => ({
+    id: l.id,
+    description: l.description,
+    qty: l.qty,
+    rate: n(l.rate),
+    amount: n(l.amount),
+  })),
+});
+/** The bill as it is now inside the transaction, for the audit row (2 small queries, not the full read). */
+const snapshotNow = async (tx: Tx, id: string) =>
+  snapshot(
+    await tx.billingInvoice.findUniqueOrThrow({
+      where: { id },
+      include: { lines: { orderBy: { sortOrder: 'asc' } } },
+    }),
+  );
+
 function requireDraft(i: InvoicePlain) {
   if (i.status === 'FINAL') throw invoiceFinal();
   if (i.status === 'CANCELLED') throw invoiceCancelled();
@@ -480,7 +506,9 @@ export async function createInvoice(input: In<typeof S.CreateInvoice>, meta: Met
   }
   const services = await lookupServices(input.services, (i) => `body.services.${i}.serviceId`);
 
-  return prisma.$transaction(async (tx) => {
+  // The transaction does only the writes; the full bill is read after it commits, so the database locks are held
+  // for as short a time as possible (slow network hours otherwise hit the 10 s transaction limit).
+  const id = await prisma.$transaction(async (tx) => {
     const created = await tx.billingInvoice.create({
       data: {
         patientId: patient.id,
@@ -495,10 +523,11 @@ export async function createInvoice(input: In<typeof S.CreateInvoice>, meta: Met
       ...services.map((service, i) => ({ kind: 'service' as const, service, qty: input.services[i]!.qty })),
     ]);
     await recompute(tx, created.id, 0);
-    const after = await getInvoice(created.id, tx);
+    const after = await snapshotNow(tx, created.id);
     await audit(tx, { ...meta, action: 'create', entity: 'billing_invoice', entityId: created.id, after });
-    return after;
+    return created.id;
   });
+  return getInvoice(id);
 }
 
 /**
@@ -518,11 +547,11 @@ export async function addLine(id: string, input: In<typeof S.AddLine>, meta: Met
   const services = input.serviceId
     ? await lookupServices([{ serviceId: input.serviceId }], () => 'body.serviceId')
     : [];
-  return prisma.$transaction(async (tx) => {
+  await prisma.$transaction(async (tx) => {
     const inv = await lockInvoice(tx, id);
     requireDraft(inv);
     if (inv.discountRequests.length) throw discountPending();
-    const before = await getInvoice(id, tx);
+    const before = snapshot(inv);
     if (input.chargeId) {
       const [charge] = await claimCharges(tx, id, inv.patientId, [input.chargeId]);
       await insertLines(tx, id, [{ kind: 'charge', charge: charge! }]);
@@ -530,20 +559,20 @@ export async function addLine(id: string, input: In<typeof S.AddLine>, meta: Met
       await insertLines(tx, id, [{ kind: 'service', service: services[0]!, qty: input.qty }]);
     }
     await recompute(tx, id, await dropDiscount(tx, inv));
-    const after = await getInvoice(id, tx);
+    const after = await snapshotNow(tx, id);
     await audit(tx, { ...meta, action: 'add_line', entity: 'billing_invoice', entityId: id, before, after });
-    return after;
   });
+  return getInvoice(id);
 }
 
 export async function removeLine(id: string, lineId: string, meta: Meta) {
-  return prisma.$transaction(async (tx) => {
+  await prisma.$transaction(async (tx) => {
     const inv = await lockInvoice(tx, id);
     requireDraft(inv);
     if (inv.discountRequests.length) throw discountPending();
     const line = inv.lines.find((l) => l.id === lineId);
     if (!line) throw notFound('LINE_NOT_FOUND', 'This line is not on the bill.');
-    const before = await getInvoice(id, tx);
+    const before = snapshot(inv);
     // A draft line is not yet a financial document; the audit row keeps what it was.
     await tx.billingInvoiceLine.delete({ where: { id: lineId } });
     if (line.chargeId) {
@@ -553,7 +582,7 @@ export async function removeLine(id: string, lineId: string, meta: Meta) {
       });
     }
     await recompute(tx, id, await dropDiscount(tx, inv));
-    const after = await getInvoice(id, tx);
+    const after = await snapshotNow(tx, id);
     await audit(tx, {
       ...meta,
       action: 'remove_line',
@@ -562,8 +591,8 @@ export async function removeLine(id: string, lineId: string, meta: Meta) {
       before,
       after,
     });
-    return after;
   });
+  return getInvoice(id);
 }
 
 // ---- discount ---------------------------------------------------------------------------------------------------
@@ -589,7 +618,7 @@ export async function applyDiscount(
   meta: Meta,
 ): Promise<{ status: 200 | 202; invoice: Awaited<ReturnType<typeof getInvoice>> }> {
   const limit = await limitOf(actor, actor.canDiscount);
-  return prisma.$transaction(async (tx) => {
+  const status = await prisma.$transaction(async (tx) => {
     const inv = await lockInvoice(tx, id);
     requireDraft(inv);
     if (inv.discountRequests.length) throw discountPending();
@@ -599,7 +628,7 @@ export async function applyDiscount(
         { path: 'body.amount', message: 'More than the bill' },
       ]);
     }
-    const before = await getInvoice(id, tx);
+    const before = snapshot(inv);
     const bp = discountBp(input.amount, gross);
 
     if (input.amount === 0) {
@@ -642,12 +671,13 @@ export async function applyDiscount(
         entityId: req.id,
         after: toDiscountRequest(req),
       });
-      return { status: 202 as const, invoice: await getInvoice(id, tx) };
+      return 202 as const;
     }
-    const after = await getInvoice(id, tx);
+    const after = await snapshotNow(tx, id);
     await audit(tx, { ...meta, action: 'discount', entity: 'billing_invoice', entityId: id, before, after });
-    return { status: 200 as const, invoice: after };
+    return 200 as const;
   });
+  return { status, invoice: await getInvoice(id) };
 }
 
 export async function listDiscountRequests(q: In<typeof S.DiscountRequestListQuery>) {
@@ -721,28 +751,27 @@ export async function decideDiscount(
 
 /** DRAFT → FINAL: takes the gapless bill number; from now on the bill never changes (spec BR-07). */
 export async function finalize(id: string, meta: Meta) {
-  return prisma.$transaction(async (tx) => {
+  await prisma.$transaction(async (tx) => {
     const inv = await lockInvoice(tx, id);
     requireDraft(inv);
     if (inv.discountRequests.length) throw discountPending();
     if (!inv.lines.length) throw unprocessable('EMPTY_BILL', 'The bill has no lines.');
-    await recompute(tx, id, n(inv.discount));
+    // No recompute: every draft change already stored the totals (recompute), and the bill row is locked.
     const invoiceNo = await next(tx, 'INVOICE');
     await tx.billingInvoice.update({
       where: { id },
       data: { status: 'FINAL', invoiceNo, finalizedAt: new Date(), finalizedById: meta.actorId },
     });
-    const after = await getInvoice(id, tx);
     await audit(tx, {
       ...meta,
       action: 'finalize',
       entity: 'billing_invoice',
       entityId: id,
       before: { status: 'DRAFT' },
-      after,
+      after: { ...snapshot(inv), status: 'FINAL', invoiceNo },
     });
-    return after;
   });
+  return getInvoice(id);
 }
 
 /**
@@ -750,7 +779,7 @@ export async function finalize(id: string, meta: Meta) {
  * and gets a credit note (CN/…) for its total. Either way its charges go back to OPEN, ready for a new bill.
  */
 export async function cancelInvoice(id: string, input: In<typeof S.CancelInvoice>, meta: Meta) {
-  return prisma.$transaction(async (tx) => {
+  await prisma.$transaction(async (tx) => {
     const inv = await lockInvoice(tx, id);
     if (inv.status === 'CANCELLED') throw invoiceCancelled();
     if (inv.discountRequests.length) throw discountPending();
@@ -765,7 +794,7 @@ export async function cancelInvoice(id: string, input: In<typeof S.CancelInvoice
         );
       }
     }
-    const before = await getInvoice(id, tx);
+    const before = snapshot(inv);
     const now = new Date();
     await tx.billingInvoice.update({
       where: { id },
@@ -776,8 +805,9 @@ export async function cancelInvoice(id: string, input: In<typeof S.CancelInvoice
         cancelledById: meta.actorId,
       },
     });
+    let creditNoteNo: string | null = null;
     if (inv.status === 'FINAL') {
-      const creditNoteNo = await next(tx, 'CREDIT_NOTE', now);
+      creditNoteNo = await next(tx, 'CREDIT_NOTE', now);
       await tx.billingCreditNote.create({
         data: {
           creditNoteNo,
@@ -792,10 +822,10 @@ export async function cancelInvoice(id: string, input: In<typeof S.CancelInvoice
       where: { invoiceId: id, status: 'BILLED' },
       data: { status: 'OPEN', invoiceId: null },
     });
-    const after = await getInvoice(id, tx);
+    const after = { ...before, status: 'CANCELLED', cancelReason: input.reason, creditNoteNo };
     await audit(tx, { ...meta, action: 'cancel', entity: 'billing_invoice', entityId: id, before, after });
-    return after;
   });
+  return getInvoice(id);
 }
 
 // ================================================================================================================
