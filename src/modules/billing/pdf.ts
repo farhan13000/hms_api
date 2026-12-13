@@ -68,6 +68,22 @@ export async function invoicePdf(id: string): Promise<{ name: string; pdf: Buffe
     patientBriefs(inv.patient ? [inv.patient.id] : []),
   ]);
   const p = inv.patient ? patients.get(inv.patient.id) : undefined;
+  const pdf = await renderInvoice({ inv, patient: p, hospital, footer });
+  return { name: `bill-${inv.invoiceNo}`, pdf };
+}
+
+type InvoiceForPrint = Awaited<ReturnType<typeof getInvoice>>;
+type PatientForPrint = { fullName: string; ageYears: number; gender: string } | undefined;
+
+/** The bill layout from plain data (no database), so it can also be rendered from sample data. */
+export async function renderInvoice(d: {
+  inv: InvoiceForPrint;
+  patient: PatientForPrint;
+  hospital: Hospital;
+  footer: string;
+}): Promise<Buffer> {
+  const { inv, hospital, footer } = d;
+  const p = d.patient;
   const t = inv.totals;
   const taxes = taxSummary(inv.lines);
   const title = taxes.length ? 'TAX INVOICE' : 'BILL OF SUPPLY';
@@ -113,7 +129,7 @@ export async function invoicePdf(id: string): Promise<{ name: string; pdf: Buffe
           ['Age / Sex', p ? `${p.ageYears} Y / ${GENDER[p.gender] ?? p.gender}` : '-'],
         ]),
         kv([
-          ['Bill No', inv.invoiceNo],
+          ['Bill No', inv.invoiceNo ?? '-'],
           ['Date', inv.finalizedAt ? formatDateTimeIST(new Date(inv.finalizedAt)) : '-'],
           ['Payer', inv.payerType?.name ?? '-'],
         ]),
@@ -214,16 +230,15 @@ export async function invoicePdf(id: string): Promise<{ name: string; pdf: Buffe
     },
   ];
 
-  const pdf = await renderPdf({
+  return renderPdf({
     pageSize: 'A4',
     pageMargins: [28, 28, 28, 36],
-    info: { title: `Bill ${inv.invoiceNo}` },
+    info: { title: `Bill ${inv.invoiceNo ?? ''}` },
     ...(inv.status === 'CANCELLED'
       ? { watermark: { text: 'CANCELLED', color: '#B4442E', opacity: 0.15, bold: true } }
       : {}),
     content,
   });
-  return { name: `bill-${inv.invoiceNo}`, pdf };
 }
 
 // 80 mm thermal roll: 80 mm = 226.77 pt wide; the height grows with the content.
