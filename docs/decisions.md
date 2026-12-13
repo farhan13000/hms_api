@@ -200,3 +200,31 @@ endpoint differs from the one in `.env`. dev and test were created without an ex
   written at most once a minute.
 - **No appointment / visit numbers yet** (APT-…, OPD-…): the step does not ask; billing (A07) can add them through
   `lib/numbering` if needed.
+
+## 2026-12-11 · A07 OP billing
+
+Developer's "ok" to the A07 plan (four decisions):
+
+1. **Fonts**: Noto Sans + Noto Sans Devanagari TTFs (SIL Open Font License) in `assets/fonts`, used by every PDF.
+   pdfmake shapes Devanagari through fontkit (conjuncts and vowel signs join). Neither font covers both scripts, so
+   `lib/pdf.ts` `mixed()` splits text into runs per script. The patient card uses it too. The font folder is found
+   from the working directory or from `lib/pdf.ts`; the D01 deploy must ship `assets/` with the function.
+2. **Billing numbers** follow the spec, not the A04 defaults: `OP/26-27/0000001`, `RC/`, `RF/`, `CN/` (new doc
+   type CREDIT_NOTE). New column `core_number_sequences.short_fy`; the migration switches the old INV / RCP / RFD
+   series only while unused. UHID keeps `UHID/2026-27/…`.
+3. **Refunds need two people**: one asks (`billing.refund`), another approves (`billing.refund`, never the
+   requester; a CHECK in the database too), a cashier pays out from an open shift (`billing.collect`), and the
+   refund number is given then.
+4. **Master rates are before GST**; GST is added on top per line.
+
+Also decided while building (no spec conflict):
+
+- Discount above the limit: 403 `APPROVAL_LIMIT`, or with `requestApproval: true` a pending request (202). Anyone
+  with `billing.create` may ask; giving one within the role limit needs `billing.discount`; deciding needs new
+  `billing.discount.approve` (BILLING_EXECUTIVE, ACCOUNTS, MANAGEMENT) and a limit covering it. ADMIN has no limit.
+  While a request is pending the bill cannot change, be finalized or cancelled (409 `DISCOUNT_PENDING`).
+- Shift approval: new `billing.shift.approve` (ACCOUNTS); never the cashier who closed it.
+- Cash limit (`billing.cashPaymentLimitPaise`) checked per bill and per patient per IST day.
+- A free visit (₹0 follow-up) leaves no charge. Charges of no-show visits stay open (open question).
+- The CASH payer type is now part of `pnpm db:seed` (bills default to it).
+- `PAYMENT_NOT_CONFIRMED` (gateway) is not used yet: every payment is entered by the cashier with its reference.

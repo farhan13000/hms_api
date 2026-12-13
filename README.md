@@ -154,3 +154,22 @@ sessionExpiresAt }` and sets the refresh cookie `hms_rt` (httpOnly, SameSite=Lax
   returns once on the TV; `GET /opd/display?doctorIds=a,b` with header `X-Display-Token` gives now serving + next 5
   tokens per doctor (no names).
 - New permissions need `pnpm db:seed` once on an existing database. Spec coverage: `docs/checklists/M02.md`.
+
+## OP billing (A07)
+
+- **Charges**: other modules record what was given with `addCharge` (unique per source + reference). OPD check-in
+  and walk-in add the consultation fee. `GET /api/v1/billing/charges?patientId=` lists the open ones.
+- **Bills** (`billing.create`): `POST /billing/invoices` (`Idempotency-Key`) makes a DRAFT from open charges and / or
+  rate-list services; add / remove lines while draft; `POST …/discount` (limit per role in `billing.discountLimitBp`,
+  above it 403 `APPROVAL_LIMIT` or a request for approval); `POST …/finalize` gives the number (`OP/26-27/0000001`)
+  and freezes the bill (409 `INVOICE_FINAL` afterwards). GST per line, total rounded to the rupee.
+- **Payments** (`billing.collect`, an open shift): `POST /billing/payments` (`Idempotency-Key`), partial is fine;
+  more than due 422 `PAYMENT_EXCEEDS_DUE`; cash over `billing.cashPaymentLimitPaise` 422 `CASH_LIMIT_269ST`.
+  Receipt PDF: `GET /billing/payments/:id/receipt` (paper from `billing.receiptPaperSize`).
+- **Refunds**: ask (`billing.refund`) → another user approves → a cashier pays out (`RF/…`). Never more than paid.
+- **Cancel** (`billing.cancel`): a draft just cancels; a final bill needs every payment refunded and gets a credit
+  note (`CN/…`); its charges reopen.
+- **Shifts**: open, `GET /billing/shifts/current` (live expected per mode), close with counted amounts; a
+  difference needs a reason and approval (`billing.shift.approve`).
+- **PDFs** use the Noto fonts in `assets/fonts` (Hindi names, ₹). Bill PDF: `GET /billing/invoices/:id/pdf`.
+- New permissions and the CASH payer type need `pnpm db:seed` once. Spec coverage: `docs/checklists/M08.md`.
