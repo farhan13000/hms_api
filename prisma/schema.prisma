@@ -709,6 +709,18 @@ enum BillingInvoiceStatus {
   CANCELLED
 }
 
+/// OP: the OPD counter bill (rates before GST). PHARMACY: a medical store sale (A08): MRP includes GST.
+enum BillingInvoiceKind {
+  OP
+  PHARMACY
+}
+
+/// CANCEL: the whole bill is cancelled. RETURN: some lines of a pharmacy bill came back (A08).
+enum BillingCreditNoteKind {
+  CANCEL
+  RETURN
+}
+
 enum BillingPaymentMode {
   CASH
   UPI
@@ -782,12 +794,17 @@ model BillingCharge {
   @@map("billing_charges")
 }
 
-/// An OP bill. The number is given at finalize (gapless, OP/26-27/0000001); totals are frozen from then on.
+/// A bill. The number is given at finalize (gapless, OP/26-27/0000001 or PH/26-27/0000001 for the pharmacy);
+/// totals are frozen from then on.
 model BillingInvoice {
   id                   String                   @id @default(uuid(7)) @db.Uuid
   /// null while DRAFT
   invoiceNo            String?                  @unique @map("invoice_no")
-  patientId            String                   @map("patient_id") @db.Uuid
+  kind                 BillingInvoiceKind       @default(OP)
+  /// null only for a pharmacy walk-in, who has customer_name instead
+  patientId            String?                  @map("patient_id") @db.Uuid
+  customerName         String?                  @map("customer_name")
+  customerMobile       String?                  @map("customer_mobile")
   visitId              String?                  @map("visit_id") @db.Uuid
   payerTypeId          String                   @map("payer_type_id") @db.Uuid
   status               BillingInvoiceStatus     @default(DRAFT)
@@ -806,6 +823,8 @@ model BillingInvoice {
   paid                 BigInt                   @default(0) @map("paid_paise")
   /// refunds paid out
   refunded             BigInt                   @default(0) @map("refunded_paise")
+  /// return credit notes (pharmacy returns); never more than net
+  credited             BigInt                   @default(0) @map("credited_paise")
   discountReason       BillingDiscountReason?   @map("discount_reason")
   discountNote         String?                  @map("discount_note")
   discountById         String?                  @map("discount_by_id") @db.Uuid
@@ -823,9 +842,10 @@ model BillingInvoice {
   payments             BillingPayment[]
   refunds              BillingRefund[]
   discountRequests     BillingDiscountRequest[]
-  creditNote           BillingCreditNote?
+  creditNotes          BillingCreditNote[]
 
   @@index([patientId, createdAt])
+  @@index([kind, createdAt])
   @@index([status, createdAt])
   @@index([visitId])
   @@map("billing_invoices")
@@ -842,7 +862,10 @@ model BillingInvoiceLine {
   description  String
   hsnSac       String?        @map("hsn_sac")
   qty          Int
+  /// per unit; on a tax-inclusive line (pharmacy) this is the selling price with GST in it (never above MRP)
   rate         BigInt         @map("rate_paise")
+  /// false: amount = taxable + gst. true (pharmacy): amount = gross - discount, and GST is worked back out of it
+  taxInclusive Boolean        @default(false) @map("tax_inclusive")
   gross        BigInt         @map("gross_paise")
   /// this line's own discount (paise); `discount` = this + the line's share of the bill discount
   lineDiscount BigInt         @default(0) @map("line_discount_paise")
@@ -921,7 +944,8 @@ model BillingPayment {
   receiptNo    String               @unique @map("receipt_no")
   invoiceId    String               @map("invoice_id") @db.Uuid
   invoice      BillingInvoice       @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
-  patientId    String               @map("patient_id") @db.Uuid
+  /// null for a pharmacy walk-in
+  patientId    String?              @map("patient_id") @db.Uuid
   mode         BillingPaymentMode
   amount       BigInt               @map("amount_paise")
   /// UPI / card / cheque reference
@@ -972,16 +996,368 @@ model BillingRefund {
   @@map("billing_refunds")
 }
 
-/// Cancels a final bill in full (CN/26-27/0000001). The bill itself is never changed apart from its status.
+/// A credit note (CN/26-27/0000001): CANCEL cancels a final bill in full; RETURN credits the lines that came back
+/// (pharmacy returns, A08). The bill itself is never changed apart from its status and credited total.
 model BillingCreditNote {
-  id           String         @id @default(uuid(7)) @db.Uuid
-  creditNoteNo String         @unique @map("credit_note_no")
-  invoiceId    String         @unique @map("invoice_id") @db.Uuid
-  invoice      BillingInvoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
-  amount       BigInt         @map("amount_paise")
+  id           String                @id @default(uuid(7)) @db.Uuid
+  creditNoteNo String                @unique @map("credit_note_no")
+  invoiceId    String                @map("invoice_id") @db.Uuid
+  invoice      BillingInvoice        @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  kind         BillingCreditNoteKind @default(CANCEL)
+  amount       BigInt                @map("amount_paise")
+  /// RETURN: [{"lineId": "...", "qty": 2, "amount": 4500}]
+  lines        Json                  @default("[]")
   reason       String
-  createdById  String         @map("created_by_id") @db.Uuid
-  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  createdById  String                @map("created_by_id") @db.Uuid
+  createdAt    DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
 
+  /// one cancel note per bill
+  @@unique([invoiceId], map: "billing_credit_notes_cancel_key", where: raw("kind = 'CANCEL'::\"BillingCreditNoteKind\""))
+  @@index([invoiceId])
   @@map("billing_credit_notes")
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// stock (A08, spec M05 + M11 stock rules): items, suppliers, stores, batches, balances and the stock ledger.
+// Quantities are in the smallest unit sold (a tablet, a bottle); pack_size says how many make a pack.
+// Stock changes ONLY through the ledger (spec BR-01): every change of a balance writes one ledger row in the same
+// transaction. Balances never go below zero (CHECK in the migration SQL, and a conditional UPDATE in the service).
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Drug schedule (Drugs and Cosmetics Rules): H / H1 need a prescription; H1 sales go to the H1 register.
+enum StockSchedule {
+  NONE
+  H
+  H1
+  X
+}
+
+enum StockLedgerType {
+  PURCHASE
+  PURCHASE_RETURN
+  SALE
+  /// a sale return: stock back on the shelf
+  RETURN
+  ADJUST
+  EXPIRE
+}
+
+enum StockGrnStatus {
+  DRAFT
+  FINAL
+  CANCELLED
+}
+
+model StockItem {
+  id           String        @id @default(uuid(7)) @db.Uuid
+  code         String        @unique
+  name         String
+  genericName  String?       @map("generic_name")
+  /// tablet, syrup, injection ...
+  form         String?
+  strength     String?
+  manufacturer String?
+  schedule     StockSchedule @default(NONE)
+  hsn          String?
+  gstRateBp    Int           @default(0) @map("gst_rate_bp")
+  packSize     Int           @default(1) @map("pack_size")
+  unit         String        @default("unit")
+  barcode      String?       @unique
+  reorderLevel Int           @default(0) @map("reorder_level")
+  isActive     Boolean       @default(true) @map("is_active")
+  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+  batches      StockBatch[]
+
+  @@index([name])
+  @@map("stock_items")
+}
+
+model StockSupplier {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  name          String
+  gstin         String?
+  drugLicenceNo String?  @map("drug_licence_no")
+  contactName   String?  @map("contact_name")
+  phone         String?
+  email         String?
+  address       String?
+  isActive      Boolean  @default(true) @map("is_active")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([name])
+  @@map("stock_suppliers")
+}
+
+/// A place that holds stock. One main store for now (seeded); ward stores and transfers come later.
+model StockStore {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  code      String   @unique
+  name      String
+  isMain    Boolean  @default(false) @map("is_main")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("stock_stores")
+}
+
+/// One batch of an item, as printed on the pack. Same item + batch no. is the same batch whoever supplied it.
+model StockBatch {
+  id           String         @id @default(uuid(7)) @db.Uuid
+  itemId       String         @map("item_id") @db.Uuid
+  item         StockItem      @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  batchNo      String         @map("batch_no")
+  expiry       DateTime       @db.Date
+  /// per unit, GST included (the printed MRP divided by the pack size)
+  mrp          BigInt         @map("mrp_paise")
+  /// per unit, before GST (from the first GRN of the batch)
+  purchaseRate BigInt         @map("purchase_rate_paise")
+  supplierId   String?        @map("supplier_id") @db.Uuid
+  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  balances     StockBalance[]
+
+  @@unique([itemId, batchNo])
+  @@index([expiry])
+  @@map("stock_batches")
+}
+
+/// How much of a batch a store holds now. Only the ledger functions change it.
+model StockBalance {
+  id        String     @id @default(uuid(7)) @db.Uuid
+  storeId   String     @map("store_id") @db.Uuid
+  batchId   String     @map("batch_id") @db.Uuid
+  batch     StockBatch @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  itemId    String     @map("item_id") @db.Uuid
+  qty       Int
+  updatedAt DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([storeId, batchId])
+  @@index([itemId])
+  @@map("stock_balances")
+}
+
+/// Append-only (a trigger blocks UPDATE and DELETE): every stock change, with the balance after it.
+model StockLedger {
+  id           String          @id @default(uuid(7)) @db.Uuid
+  storeId      String          @map("store_id") @db.Uuid
+  batchId      String          @map("batch_id") @db.Uuid
+  itemId       String          @map("item_id") @db.Uuid
+  type         StockLedgerType
+  /// + in, - out
+  qty          Int
+  /// the store x batch balance right after this change
+  balanceAfter Int             @map("balance_after")
+  /// what caused it: GRN, PURCHASE_RETURN, PHARMACY_SALE, PHARMACY_RETURN, ADJUSTMENT
+  refType      String          @map("ref_type")
+  refId        String          @map("ref_id")
+  note         String?
+  byId         String          @map("by_id") @db.Uuid
+  at           DateTime        @default(now()) @db.Timestamptz(3)
+
+  @@index([batchId, at])
+  @@index([itemId, at])
+  @@index([refType, refId])
+  @@map("stock_ledger")
+}
+
+/// Goods received note: a supplier invoice entered line by line. Finalize posts the stock (GRN/2026-27/000001).
+model StockGrn {
+  id            String         @id @default(uuid(7)) @db.Uuid
+  grnNo         String?        @unique @map("grn_no")
+  supplierId    String         @map("supplier_id") @db.Uuid
+  storeId       String         @map("store_id") @db.Uuid
+  invoiceNo     String         @map("invoice_no")
+  invoiceDate   DateTime       @map("invoice_date") @db.Date
+  status        StockGrnStatus @default(DRAFT)
+  taxable       BigInt         @default(0) @map("taxable_paise")
+  gst           BigInt         @default(0) @map("gst_paise")
+  total         BigInt         @default(0) @map("total_paise")
+  note          String?
+  createdById   String         @map("created_by_id") @db.Uuid
+  finalizedAt   DateTime?      @map("finalized_at") @db.Timestamptz(3)
+  finalizedById String?        @map("finalized_by_id") @db.Uuid
+  cancelReason  String?        @map("cancel_reason")
+  cancelledAt   DateTime?      @map("cancelled_at") @db.Timestamptz(3)
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+  lines         StockGrnLine[]
+
+  /// a supplier invoice is entered once (cancelled GRNs do not count)
+  @@unique([supplierId, invoiceNo], map: "stock_grns_supplier_invoice_key", where: raw("status <> 'CANCELLED'::\"StockGrnStatus\""))
+  @@index([status, createdAt])
+  @@map("stock_grns")
+}
+
+model StockGrnLine {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  grnId     String   @map("grn_id") @db.Uuid
+  grn       StockGrn @relation(fields: [grnId], references: [id], onDelete: Cascade)
+  itemId    String   @map("item_id") @db.Uuid
+  batchNo   String   @map("batch_no")
+  expiry    DateTime @db.Date
+  /// units charged
+  qty       Int
+  /// units given free (scheme); added to stock, not charged
+  freeQty   Int      @default(0) @map("free_qty")
+  /// purchase rate per unit, before GST
+  rate      BigInt   @map("rate_paise")
+  /// MRP per unit, GST included
+  mrp       BigInt   @map("mrp_paise")
+  gstRateBp Int      @map("gst_rate_bp")
+  /// qty x rate
+  taxable   BigInt   @map("taxable_paise")
+  gst       BigInt   @map("gst_paise")
+  amount    BigInt   @map("amount_paise")
+  /// set at finalize
+  batchId   String?  @map("batch_id") @db.Uuid
+  sortOrder Int      @map("sort_order")
+
+  @@index([grnId, sortOrder])
+  @@map("stock_grn_lines")
+}
+
+/// Stock sent back to a supplier (expired, damaged, wrong supply): PRT/2026-27/000001.
+model StockPurchaseReturn {
+  id          String                    @id @default(uuid(7)) @db.Uuid
+  returnNo    String                    @unique @map("return_no")
+  supplierId  String                    @map("supplier_id") @db.Uuid
+  storeId     String                    @map("store_id") @db.Uuid
+  reason      String
+  total       BigInt                    @map("total_paise")
+  createdById String                    @map("created_by_id") @db.Uuid
+  createdAt   DateTime                  @default(now()) @map("created_at") @db.Timestamptz(3)
+  lines       StockPurchaseReturnLine[]
+
+  @@index([createdAt])
+  @@map("stock_purchase_returns")
+}
+
+model StockPurchaseReturnLine {
+  id       String              @id @default(uuid(7)) @db.Uuid
+  returnId String              @map("return_id") @db.Uuid
+  return   StockPurchaseReturn @relation(fields: [returnId], references: [id], onDelete: Restrict)
+  batchId  String              @map("batch_id") @db.Uuid
+  qty      Int
+  /// purchase rate per unit of the batch, before GST
+  rate     BigInt              @map("rate_paise")
+  amount   BigInt              @map("amount_paise")
+
+  @@index([returnId])
+  @@map("stock_purchase_return_lines")
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// pharmacy (A08, spec M05 OP pharmacy): counter sales, sale returns and the Schedule H1 register.
+// The money side is a PHARMACY bill in billing (PH/26-27/0000001); stock moves through the stock module.
+// ---------------------------------------------------------------------------------------------------------------
+
+enum PharmacySaleStatus {
+  COMPLETED
+  /// unpaid sale cancelled: stock back, bill cancelled with a credit note
+  CANCELLED
+}
+
+model PharmacySale {
+  id              String               @id @default(uuid(7)) @db.Uuid
+  storeId         String               @map("store_id") @db.Uuid
+  /// a registered patient, or a walk-in with customer_name (CHECK in the migration)
+  patientId       String?              @map("patient_id") @db.Uuid
+  customerName    String?              @map("customer_name")
+  customerMobile  String?              @map("customer_mobile")
+  prescriberName  String?              @map("prescriber_name")
+  prescriberRegNo String?              @map("prescriber_reg_no")
+  rxRef           String?              @map("rx_ref")
+  rxDate          DateTime?            @map("rx_date") @db.Date
+  /// the PHARMACY bill in billing, and its number (the sale's number)
+  invoiceId       String               @unique @map("invoice_id") @db.Uuid
+  invoiceNo       String               @map("invoice_no")
+  status          PharmacySaleStatus   @default(COMPLETED)
+  /// the bill total (rounded to the rupee)
+  total           BigInt               @map("total_paise")
+  cancelReason    String?              @map("cancel_reason")
+  cancelledAt     DateTime?            @map("cancelled_at") @db.Timestamptz(3)
+  cancelledById   String?              @map("cancelled_by_id") @db.Uuid
+  soldById        String               @map("sold_by_id") @db.Uuid
+  createdAt       DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  lines           PharmacySaleLine[]
+  returns         PharmacySaleReturn[]
+
+  @@index([createdAt])
+  @@index([patientId, createdAt])
+  @@map("pharmacy_sales")
+}
+
+model PharmacySaleLine {
+  id            String       @id @default(uuid(7)) @db.Uuid
+  saleId        String       @map("sale_id") @db.Uuid
+  sale          PharmacySale @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  itemId        String       @map("item_id") @db.Uuid
+  batchId       String       @map("batch_id") @db.Uuid
+  qty           Int
+  /// selling price per unit, GST included (never above mrp)
+  rate          BigInt       @map("rate_paise")
+  mrp           BigInt       @map("mrp_paise")
+  gstRateBp     Int          @map("gst_rate_bp")
+  /// the line total on the bill
+  amount        BigInt       @map("amount_paise")
+  invoiceLineId String       @map("invoice_line_id") @db.Uuid
+  returnedQty   Int          @default(0) @map("returned_qty")
+  sortOrder     Int          @map("sort_order")
+
+  @@index([saleId, sortOrder])
+  @@index([itemId])
+  @@map("pharmacy_sale_lines")
+}
+
+model PharmacySaleReturn {
+  id           String                   @id @default(uuid(7)) @db.Uuid
+  saleId       String                   @map("sale_id") @db.Uuid
+  sale         PharmacySale             @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  reason       String
+  amount       BigInt                   @map("amount_paise")
+  creditNoteNo String                   @map("credit_note_no")
+  createdById  String                   @map("created_by_id") @db.Uuid
+  createdAt    DateTime                 @default(now()) @map("created_at") @db.Timestamptz(3)
+  lines        PharmacySaleReturnLine[]
+
+  @@index([saleId])
+  @@index([createdAt])
+  @@map("pharmacy_sale_returns")
+}
+
+model PharmacySaleReturnLine {
+  id         String             @id @default(uuid(7)) @db.Uuid
+  returnId   String             @map("return_id") @db.Uuid
+  return     PharmacySaleReturn @relation(fields: [returnId], references: [id], onDelete: Restrict)
+  saleLineId String             @map("sale_line_id") @db.Uuid
+  qty        Int
+  amount     BigInt             @map("amount_paise")
+
+  @@index([returnId])
+  @@map("pharmacy_sale_return_lines")
+}
+
+/// Schedule H1 register (Drugs and Cosmetics Rules): one row per H1 unit sold or returned, kept 3 years.
+/// Append-only (trigger). balance = the store's stock of the item after the entry.
+model PharmacyH1Register {
+  id              String   @id @default(uuid(7)) @db.Uuid
+  storeId         String   @map("store_id") @db.Uuid
+  itemId          String   @map("item_id") @db.Uuid
+  batchId         String   @map("batch_id") @db.Uuid
+  patientId       String?  @map("patient_id") @db.Uuid
+  patientName     String   @map("patient_name")
+  prescriberName  String   @map("prescriber_name")
+  prescriberRegNo String   @map("prescriber_reg_no")
+  rxRef           String   @map("rx_ref")
+  qtyOut          Int      @default(0) @map("qty_out")
+  qtyIn           Int      @default(0) @map("qty_in")
+  balance         Int
+  saleId          String   @map("sale_id") @db.Uuid
+  returnId        String?  @map("return_id") @db.Uuid
+  byId            String   @map("by_id") @db.Uuid
+  at              DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([at])
+  @@index([itemId, at])
+  @@map("pharmacy_h1_register")
 }

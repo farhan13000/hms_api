@@ -9,12 +9,13 @@ export const DOC_TYPES = {
   RECEIPT: { prefix: 'RC', label: 'Payment receipt', padding: 7, shortFy: true },
   REFUND: { prefix: 'RF', label: 'Refund', padding: 7, shortFy: true },
   CREDIT_NOTE: { prefix: 'CN', label: 'Credit note', padding: 7, shortFy: true },
-  PHARMACY_SALE: { prefix: 'PHS', label: 'Pharmacy sale', padding: 6, shortFy: false },
+  PHARMACY_SALE: { prefix: 'PH', label: 'Pharmacy bill', padding: 7, shortFy: true },
   GRN: { prefix: 'GRN', label: 'Goods received note', padding: 6, shortFy: false },
+  PURCHASE_RETURN: { prefix: 'PRT', label: 'Purchase return (to supplier)', padding: 6, shortFy: false },
 } as const;
 export type DocType = keyof typeof DOC_TYPES;
 export const DOC_TYPE_KEYS = Object.keys(DOC_TYPES) as [DocType, ...DocType[]];
 export const DEFAULT_PADDING = 6;
 /** GST rule 46: an invoice / credit note number has at most 16 characters. */
 export const GST_NUMBER_MAX = 16;
-export const GST_DOC_TYPES: readonly DocType[] = ['INVOICE', 'CREDIT_NOTE'];
+export const GST_DOC_TYPES: readonly DocType[] = ['INVOICE', 'PHARMACY_SALE', 'CREDIT_NOTE'];

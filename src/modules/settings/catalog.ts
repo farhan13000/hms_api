@@ -76,6 +76,28 @@ export const SETTINGS = {
     default: 90,
     description: 'Stock expiring within this many days is flagged as near expiry',
   }),
+  'pharmacy.minShelfDaysAtSale': define({
+    schema: z.number().int().min(0).max(365),
+    default: 30,
+    description:
+      'Batches expiring within this many days are not sold (batch suggestion skips them, a chosen one is refused)',
+  }),
+  'pharmacy.returnWindowDays': define({
+    schema: z.number().int().min(0).max(90),
+    default: 7,
+    description: 'Medicines can be returned up to this many days after the sale',
+  }),
+  'pharmacy.maxDiscountBp': define({
+    schema: BasisPoints,
+    default: 1000,
+    description:
+      'Lowest selling price allowed below MRP, as a discount in basis points (1000 = 10 % off MRP); needs pharmacy.discount',
+  }),
+  'stock.minShelfDaysAtGrn': define({
+    schema: z.number().int().min(0).max(1095),
+    default: 180,
+    description: 'Stock received with less shelf life than this many days is refused at GRN (spec BR-17)',
+  }),
 } as const;
 
 export type SettingKey = keyof typeof SETTINGS;

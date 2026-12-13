@@ -89,6 +89,7 @@ export const PERMISSIONS = [
   }),
   ...P('stock', {
     view: 'View stock',
+    master: 'Manage items (drugs) and suppliers',
     receive: 'Receive stock',
     adjust: 'Adjust stock',
     transfer: 'Transfer stock between stores',
@@ -233,7 +234,17 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<Exclude<RoleCode, 'ADMIN'>, string
     'reports.finance',
   ],
   INSURANCE_DESK: ['patient.view', 'ipd.view', 'billing.view', 'insurance.*'],
-  PHARMACIST: ['patient.view', 'emr.view', 'pharmacy.*', 'stock.view', 'stock.receive'],
+  // billing.view + billing.collect: the pharmacist takes payment for a sale at the pharmacy counter (A08)
+  PHARMACIST: [
+    'patient.view',
+    'emr.view',
+    'pharmacy.*',
+    'stock.view',
+    'stock.master',
+    'stock.receive',
+    'billing.view',
+    'billing.collect',
+  ],
   STORE_KEEPER: ['stock.*', 'procurement.view', 'procurement.indent.create', 'procurement.grn.create'],
   PURCHASE_OFFICER: ['procurement.*', 'stock.view', 'assets.view'],
   LAB_TECHNICIAN: ['patient.view', 'lab.view', 'lab.sample.collect', 'lab.result.enter'],
