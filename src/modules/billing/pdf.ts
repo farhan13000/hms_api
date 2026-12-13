@@ -87,9 +87,21 @@ export async function renderInvoice(d: {
   const t = inv.totals;
   const taxes = taxSummary(inv.lines);
   const title = taxes.length ? 'TAX INVOICE' : 'BILL OF SUPPLY';
+  // a pharmacy bill's rates include GST; taxable and GST are worked back out of each amount
+  const inclusive = inv.kind === 'PHARMACY';
 
   const lineRows: TableCell[][] = [
-    ['#', 'Description', 'HSN/SAC', 'Qty', 'Rate', 'Discount', 'Taxable', 'GST', 'Amount'].map((h) => ({
+    [
+      '#',
+      'Description',
+      'HSN/SAC',
+      'Qty',
+      inclusive ? 'Rate (incl. GST)' : 'Rate',
+      'Discount',
+      'Taxable',
+      'GST',
+      'Amount',
+    ].map((h) => ({
       text: h,
       bold: true,
       fillColor: '#EEEEEE',
@@ -107,7 +119,7 @@ export async function renderInvoice(d: {
     ]),
   ];
   const totalRows: [string, number, boolean?][] = [
-    ['Gross', t.gross],
+    [inclusive ? 'Total (GST included)' : 'Gross', t.gross],
     ...(t.discount ? ([['Discount', -t.discount]] as [string, number][]) : []),
     ['Taxable value', t.taxable],
     ...(t.gst ? ([['GST', t.gst]] as [string, number][]) : []),
@@ -115,6 +127,7 @@ export async function renderInvoice(d: {
     ['Net payable', t.net, true],
     ['Paid', t.paid],
     ...(t.refunded ? ([['Refunded', -t.refunded]] as [string, number][]) : []),
+    ...(t.credited ? ([['Returns credited', -t.credited]] as [string, number][]) : []),
     ['Balance due', t.due, true],
   ];
 
@@ -124,7 +137,7 @@ export async function renderInvoice(d: {
     {
       columns: [
         kv([
-          ['Patient', p ? p.fullName : (inv.patient?.fullName ?? '-')],
+          ['Patient', p ? p.fullName : (inv.patient?.fullName ?? inv.customer?.name ?? '-')],
           ['UHID', inv.patient?.uhid ?? '-'],
           ['Age / Sex', p ? `${p.ageYears} Y / ${GENDER[p.gender] ?? p.gender}` : '-'],
         ]),
@@ -273,7 +286,7 @@ export async function receiptPdf(paymentId: string): Promise<{ name: string; pdf
       kv([
         ['Receipt No', payment.receiptNo],
         ['Date', formatDateTimeIST(new Date(payment.receivedAt))],
-        ['Patient', invoice.patient?.fullName ?? '-'],
+        ['Patient', invoice.patient?.fullName ?? invoice.customer?.name ?? '-'],
         ['UHID', invoice.patient?.uhid ?? '-'],
         ['Bill No', invoice.invoiceNo ?? '-'],
         ['Mode', payment.reference ? `${payment.mode} (${payment.reference})` : payment.mode],

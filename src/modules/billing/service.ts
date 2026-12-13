@@ -11,6 +11,7 @@ import type { z } from 'zod';
 import type { BillingPaymentMode, Prisma } from '../../generated/prisma/client.js';
 import { audit, auditTrail } from '../../lib/audit.js';
 import { AppError, conflict, forbidden, notFound, unprocessable } from '../../lib/errors.js';
+import { newId } from '../../lib/ids.js';
 import { toPaise } from '../../lib/money.js';
 import { next } from '../../lib/numbering.js';
 import { prisma, type Tx } from '../../lib/prisma.js';
@@ -27,6 +28,8 @@ import { userNames } from '../users/service.js';
 import {
   billTotals,
   discountBp,
+  inclusiveBillTotals,
+  returnCredit,
   discountLimitFor,
   shiftDifference,
   shiftExpected,
@@ -155,7 +158,7 @@ const invoiceInclude = {
   },
   refunds: { orderBy: { createdAt: 'asc' } },
   discountRequests: { where: { status: 'PENDING' } },
-  creditNote: true,
+  creditNotes: { orderBy: { createdAt: 'asc' } },
 } as const satisfies Prisma.BillingInvoiceInclude;
 type InvoiceRow = Prisma.BillingInvoiceGetPayload<{ include: typeof invoiceInclude }>;
 type InvoicePlain = Prisma.BillingInvoiceGetPayload<object>;
@@ -173,6 +176,7 @@ const totalsOf = (i: InvoicePlain) => ({
   net: n(i.net),
   paid: n(i.paid),
   refunded: n(i.refunded),
+  credited: n(i.credited),
   due: n(i.net) - n(i.paid),
 });
 
@@ -180,21 +184,25 @@ type Briefs = {
   patients: Awaited<ReturnType<typeof patientBriefs>>;
   payers: Awaited<ReturnType<typeof payerTypeBriefs>>;
 };
-async function briefsFor(rows: readonly { patientId: string; payerTypeId: string }[]): Promise<Briefs> {
+async function briefsFor(
+  rows: readonly { patientId: string | null; payerTypeId: string }[],
+): Promise<Briefs> {
   const [patients, payers] = await Promise.all([
-    patientBriefs(rows.map((r) => r.patientId)),
+    patientBriefs(rows.flatMap((r) => (r.patientId ? [r.patientId] : []))),
     payerTypeBriefs(rows.map((r) => r.payerTypeId)),
   ]);
   return { patients, payers };
 }
 
 const toSummary = (i: InvoicePlain, b: Briefs) => {
-  const p = b.patients.get(i.patientId);
+  const p = i.patientId ? b.patients.get(i.patientId) : undefined;
   return {
     id: i.id,
     invoiceNo: i.invoiceNo,
+    kind: i.kind,
     status: i.status,
     patient: p ? { id: p.id, uhid: p.uhid, fullName: p.fullName } : null,
+    customer: i.customerName ? { name: i.customerName, mobile: i.customerMobile } : null,
     visitId: i.visitId,
     payerType: b.payers.get(i.payerTypeId) ?? null,
     totals: totalsOf(i),
@@ -265,6 +273,14 @@ const toPayment = (p: PaymentRow, invoiceNo: string | null) => {
   };
 };
 
+/** A line of a return credit note: units of a bill line given back and what they were worth. */
+type ReturnedLine = { lineId: string; qty: number; amount: number };
+
+const cancelNote = (i: InvoiceRow) => {
+  const c = i.creditNotes.find((x) => x.kind === 'CANCEL');
+  return c ? { creditNoteNo: c.creditNoteNo, amount: n(c.amount), createdAt: iso(c.createdAt) } : null;
+};
+
 const toInvoice = (i: InvoiceRow, b: Briefs) => ({
   ...toSummary(i, b),
   discount: i.discountReason
@@ -278,13 +294,16 @@ const toInvoice = (i: InvoiceRow, b: Briefs) => ({
   pendingDiscount: i.discountRequests[0] ? toDiscountRequest(i.discountRequests[0]) : null,
   finalizedById: i.finalizedById,
   cancelReason: i.cancelReason,
-  creditNote: i.creditNote
-    ? {
-        creditNoteNo: i.creditNote.creditNoteNo,
-        amount: n(i.creditNote.amount),
-        createdAt: iso(i.creditNote.createdAt),
-      }
-    : null,
+  creditNote: cancelNote(i),
+  returnNotes: i.creditNotes
+    .filter((c) => c.kind === 'RETURN')
+    .map((c) => ({
+      creditNoteNo: c.creditNoteNo,
+      amount: n(c.amount),
+      reason: c.reason,
+      lines: c.lines as ReturnedLine[],
+      createdAt: iso(c.createdAt),
+    })),
   lines: i.lines.map((l) => ({
     id: l.id,
     chargeId: l.chargeId,
@@ -293,6 +312,7 @@ const toInvoice = (i: InvoiceRow, b: Briefs) => ({
     hsnSac: l.hsnSac,
     qty: l.qty,
     rate: n(l.rate),
+    taxInclusive: l.taxInclusive,
     gross: n(l.gross),
     lineDiscount: n(l.lineDiscount),
     discount: n(l.discount),
@@ -328,6 +348,7 @@ export async function listInvoices(q: In<typeof S.InvoiceListQuery>) {
   const rows = await prisma.billingInvoice.findMany({
     where: {
       patientId: q.patientId,
+      kind: q.kind,
       status: q.status,
       createdAt,
       ...(q.mode ? { payments: { some: { mode: q.mode, status: 'CONFIRMED' } } } : {}),
@@ -382,6 +403,12 @@ const snapshotNow = async (tx: Tx, id: string) =>
 function requireDraft(i: InvoicePlain) {
   if (i.status === 'FINAL') throw invoiceFinal();
   if (i.status === 'CANCELLED') throw invoiceCancelled();
+}
+
+/** The patient of an OP bill (only pharmacy walk-in bills have none, and those are never drafts). */
+function patientOf(i: InvoicePlain): string {
+  if (!i.patientId) throw conflict('INVALID_STATUS', 'This bill has no patient.');
+  return i.patientId;
 }
 
 /** The discount to apply: on the bill, and per line (`lines` left out: keep each line's stored discount). */
@@ -586,7 +613,7 @@ export async function addLine(id: string, input: In<typeof S.AddLine>, meta: Met
     if (inv.discountRequests.length) throw discountPending();
     const before = snapshot(inv);
     if (input.chargeId) {
-      const [charge] = await claimCharges(tx, id, inv.patientId, [input.chargeId]);
+      const [charge] = await claimCharges(tx, id, patientOf(inv), [input.chargeId]);
       await insertLines(tx, id, [{ kind: 'charge', charge: charge! }]);
     } else {
       await insertLines(tx, id, [{ kind: 'service', service: services[0]!, qty: input.qty }]);
@@ -919,56 +946,279 @@ export async function finalize(id: string, meta: Meta) {
 
 /**
  * Cancels a bill (spec BR-08). A draft is simply cancelled. A final bill must have every payment refunded first,
- * and gets a credit note (CN/…) for its total. Either way its charges go back to OPEN, ready for a new bill.
+ * and gets a credit note (CN/…) for what is left of its total. Either way its charges go back to OPEN, ready for a
+ * new bill. Pharmacy bills are cancelled from the pharmacy (the stock must go back too): 409 PHARMACY_BILL here.
  */
 export async function cancelInvoice(id: string, input: In<typeof S.CancelInvoice>, meta: Meta) {
   await prisma.$transaction(async (tx) => {
     const inv = await lockInvoice(tx, id);
-    if (inv.status === 'CANCELLED') throw invoiceCancelled();
-    if (inv.discountRequests.length) throw discountPending();
-    if (inv.status === 'FINAL') {
-      if (inv.refunds.some((r) => r.status === 'REQUESTED' || r.status === 'APPROVED')) {
-        throw conflict('REFUND_IN_PROGRESS', 'A refund on this bill is not finished yet.');
-      }
-      if (inv.paid !== inv.refunded) {
-        throw conflict(
-          'UNREFUNDED_PAYMENTS',
-          'This bill has payments that are not refunded. Refund them first, then cancel.',
-        );
-      }
+    if (inv.kind === 'PHARMACY') {
+      throw conflict('PHARMACY_BILL', 'A pharmacy bill is cancelled or returned from the pharmacy counter.');
     }
-    const before = snapshot(inv);
-    const now = new Date();
-    await tx.billingInvoice.update({
-      where: { id },
-      data: {
-        status: 'CANCELLED',
-        cancelReason: input.reason,
-        cancelledAt: now,
-        cancelledById: meta.actorId,
-      },
-    });
-    let creditNoteNo: string | null = null;
-    if (inv.status === 'FINAL') {
-      creditNoteNo = await next(tx, 'CREDIT_NOTE', now);
-      await tx.billingCreditNote.create({
-        data: {
-          creditNoteNo,
-          invoiceId: id,
-          amount: inv.net,
-          reason: input.reason,
-          createdById: meta.actorId,
-        },
-      });
-    }
-    await tx.billingCharge.updateMany({
-      where: { invoiceId: id, status: 'BILLED' },
-      data: { status: 'OPEN', invoiceId: null },
-    });
-    const after = { ...before, status: 'CANCELLED', cancelReason: input.reason, creditNoteNo };
-    await audit(tx, { ...meta, action: 'cancel', entity: 'billing_invoice', entityId: id, before, after });
+    await cancelLocked(tx, inv, input.reason, meta);
   });
   return getInvoice(id);
+}
+
+async function cancelLocked(tx: Tx, inv: InvoiceRow, reason: string, meta: Meta) {
+  if (inv.status === 'CANCELLED') throw invoiceCancelled();
+  if (inv.discountRequests.length) throw discountPending();
+  if (inv.status === 'FINAL') {
+    if (inv.refunds.some((r) => r.status === 'REQUESTED' || r.status === 'APPROVED')) {
+      throw conflict('REFUND_IN_PROGRESS', 'A refund on this bill is not finished yet.');
+    }
+    if (inv.paid !== inv.refunded) {
+      throw conflict(
+        'UNREFUNDED_PAYMENTS',
+        'This bill has payments that are not refunded. Refund them first, then cancel.',
+      );
+    }
+  }
+  const before = snapshot(inv);
+  const now = new Date();
+  await tx.billingInvoice.update({
+    where: { id: inv.id },
+    data: { status: 'CANCELLED', cancelReason: reason, cancelledAt: now, cancelledById: meta.actorId },
+  });
+  let creditNoteNo: string | null = null;
+  if (inv.status === 'FINAL') {
+    creditNoteNo = await next(tx, 'CREDIT_NOTE', now);
+    await tx.billingCreditNote.create({
+      data: {
+        creditNoteNo,
+        invoiceId: inv.id,
+        kind: 'CANCEL',
+        amount: inv.net - inv.credited,
+        reason,
+        createdById: meta.actorId,
+      },
+    });
+  }
+  await tx.billingCharge.updateMany({
+    where: { invoiceId: inv.id, status: 'BILLED' },
+    data: { status: 'OPEN', invoiceId: null },
+  });
+  const after = { ...before, status: 'CANCELLED', cancelReason: reason, creditNoteNo };
+  await audit(tx, { ...meta, action: 'cancel', entity: 'billing_invoice', entityId: inv.id, before, after });
+  return creditNoteNo;
+}
+
+// ================================================================================================================
+// Pharmacy bills (A08): the pharmacy module calls these inside its own transaction, so the stock and the money
+// change together or not at all.
+// ================================================================================================================
+
+export type PharmacyBillLine = {
+  description: string;
+  hsnSac: string | null;
+  qty: number;
+  /** selling price per unit, GST included */
+  rate: number;
+  gstRateBp: number;
+};
+export type PharmacyBillInput = {
+  patientId: string | null;
+  customerName: string | null;
+  customerMobile: string | null;
+  lines: readonly PharmacyBillLine[];
+};
+
+/**
+ * A FINAL pharmacy bill in one go (the sale is the bill): MRP-based lines with GST worked back out
+ * (rules.inclusiveBillTotals), the number from the pharmacy series (PH/26-27/0000001). Payment then goes through
+ * the normal payment endpoint. Returns the bill line ids in the order of `lines`.
+ */
+export async function createPharmacyBill(tx: Tx, input: PharmacyBillInput, meta: Meta) {
+  if (!input.lines.length) throw unprocessable('EMPTY_BILL', 'The bill has no lines.');
+  const payer = await payerTypeForBilling({ code: 'CASH' });
+  if (!payer) throw conflict('PAYER_TYPE_NOT_FOUND', 'The CASH payer type is missing: run the seed.');
+  const t = inclusiveBillTotals(input.lines);
+  const created = await tx.billingInvoice.create({
+    data: {
+      kind: 'PHARMACY',
+      patientId: input.patientId,
+      customerName: input.customerName,
+      customerMobile: input.customerMobile,
+      payerTypeId: payer.id,
+      createdById: meta.actorId,
+      gross: BigInt(t.gross),
+      taxable: BigInt(t.taxable),
+      gst: BigInt(t.gst),
+      roundOff: BigInt(t.roundOff),
+      net: BigInt(t.net),
+    },
+  });
+  // Lines go in while the bill is still a draft (a trigger refuses lines on a final bill), all in one INSERT.
+  const lineIds = input.lines.map(() => newId());
+  await tx.billingInvoiceLine.createMany({
+    data: input.lines.map((l, k) => {
+      const c = t.lines[k]!;
+      return {
+        id: lineIds[k]!,
+        invoiceId: created.id,
+        description: l.description,
+        hsnSac: l.hsnSac,
+        qty: l.qty,
+        rate: BigInt(l.rate),
+        taxInclusive: true,
+        gross: BigInt(c.gross),
+        discount: 0n,
+        taxable: BigInt(c.taxable),
+        gstRateBp: l.gstRateBp,
+        gst: BigInt(c.gst),
+        amount: BigInt(c.amount),
+        sortOrder: k + 1,
+      };
+    }),
+  });
+  const now = new Date();
+  const invoiceNo = await next(tx, 'PHARMACY_SALE', now);
+  await tx.billingInvoice.update({
+    where: { id: created.id },
+    data: { status: 'FINAL', invoiceNo, finalizedAt: now, finalizedById: meta.actorId },
+  });
+  await audit(tx, {
+    ...meta,
+    action: 'create',
+    entity: 'billing_invoice',
+    entityId: created.id,
+    after: {
+      kind: 'PHARMACY',
+      status: 'FINAL',
+      invoiceNo,
+      totals: { gross: t.gross, taxable: t.taxable, gst: t.gst, roundOff: t.roundOff, net: t.net },
+      lines: input.lines.map((l, k) => ({
+        id: lineIds[k],
+        description: l.description,
+        qty: l.qty,
+        rate: l.rate,
+      })),
+    },
+  });
+  return { id: created.id, invoiceNo, net: t.net, lineIds };
+}
+
+async function lockPharmacyBill(tx: Tx, id: string) {
+  const inv = await lockInvoice(tx, id);
+  if (inv.kind !== 'PHARMACY') throw conflict('INVALID_STATUS', 'This is not a pharmacy bill.');
+  return inv;
+}
+
+/** Cancels an unpaid pharmacy bill (credit note for the full amount). Anything paid: 409 SALE_PAID. */
+export async function cancelPharmacyBill(tx: Tx, invoiceId: string, reason: string, meta: Meta) {
+  const inv = await lockPharmacyBill(tx, invoiceId);
+  if (inv.status === 'CANCELLED') throw invoiceCancelled();
+  if (inv.paid > 0n) {
+    throw conflict('SALE_PAID', 'This sale is paid. Take the medicines back as a return instead.');
+  }
+  const creditNoteNo = await cancelLocked(tx, inv, reason, meta);
+  return { creditNoteNo };
+}
+
+/**
+ * Credits returned units of a paid pharmacy bill: a RETURN credit note (CN/…) for what they were worth
+ * (rules.returnCredit), and refund requests for that amount against the bill's payments, oldest first. The refunds
+ * then go through the normal approve / pay-out steps (a second person approves). The bill must be paid in full.
+ * When the last unit of the bill comes back, the note covers the rest of the bill total (the rupee round-off too).
+ */
+export async function creditPharmacyReturn(
+  tx: Tx,
+  invoiceId: string,
+  input: { lines: readonly { lineId: string; qty: number }[]; reason: string },
+  meta: Meta,
+) {
+  const inv = await lockPharmacyBill(tx, invoiceId);
+  if (inv.status !== 'FINAL') throw invoiceCancelled();
+  if (inv.paid !== inv.net) {
+    throw conflict('SALE_NOT_PAID', 'Only a fully paid sale can be returned. Cancel an unpaid sale instead.');
+  }
+  const returned = new Map<string, number>();
+  for (const c of inv.creditNotes) {
+    for (const l of c.lines as ReturnedLine[]) returned.set(l.lineId, (returned.get(l.lineId) ?? 0) + l.qty);
+  }
+  const noteLines: ReturnedLine[] = input.lines.map((r) => {
+    const line = inv.lines.find((l) => l.id === r.lineId);
+    if (!line) throw notFound('LINE_NOT_FOUND', 'This line is not on the bill.');
+    const before = returned.get(r.lineId) ?? 0;
+    if (before + r.qty > line.qty) {
+      throw unprocessable(
+        'RETURN_EXCEEDS_SOLD',
+        `Only ${line.qty - before} of ${line.description} can come back.`,
+      );
+    }
+    returned.set(r.lineId, before + r.qty);
+    return { lineId: r.lineId, qty: r.qty, amount: returnCredit(n(line.amount), line.qty, before, r.qty) };
+  });
+  const allBack = inv.lines.every((l) => (returned.get(l.id) ?? 0) === l.qty);
+  const left = n(inv.net) - n(inv.credited);
+  const amount = allBack
+    ? left
+    : Math.min(
+        left,
+        noteLines.reduce((a, l) => a + l.amount, 0),
+      );
+  if (amount <= 0) throw unprocessable('NOTHING_TO_CREDIT', 'Nothing is left to credit on this bill.');
+
+  // refunds: oldest payment first, each at most what is left of it
+  const plan: { paymentId: string; mode: BillingPaymentMode; amount: number }[] = [];
+  let owed = amount;
+  for (const p of inv.payments) {
+    if (owed === 0) break;
+    const free = toPayment(p, inv.invoiceNo).refundable;
+    if (free <= 0) continue;
+    const take = Math.min(free, owed);
+    plan.push({ paymentId: p.id, mode: p.mode, amount: take });
+    owed -= take;
+  }
+  if (owed > 0) {
+    throw conflict(
+      'REFUND_IN_PROGRESS',
+      'Refunds already asked for on this bill leave too little to refund.',
+    );
+  }
+
+  const now = new Date();
+  const creditNoteNo = await next(tx, 'CREDIT_NOTE', now);
+  await tx.billingCreditNote.create({
+    data: {
+      creditNoteNo,
+      invoiceId,
+      kind: 'RETURN',
+      amount: BigInt(amount),
+      lines: noteLines,
+      reason: input.reason,
+      createdById: meta.actorId,
+    },
+  });
+  await tx.billingInvoice.update({
+    where: { id: invoiceId },
+    data: { credited: { increment: BigInt(amount) } },
+  });
+  await audit(tx, {
+    ...meta,
+    action: 'credit_return',
+    entity: 'billing_invoice',
+    entityId: invoiceId,
+    before: { credited: n(inv.credited) },
+    after: { credited: n(inv.credited) + amount, creditNoteNo, lines: noteLines },
+  });
+  const refunds = [];
+  for (const r of plan) {
+    const row = await tx.billingRefund.create({
+      data: {
+        invoiceId,
+        paymentId: r.paymentId,
+        mode: r.mode,
+        amount: BigInt(r.amount),
+        reason: input.reason,
+        requestedById: meta.actorId,
+      },
+    });
+    const after = toRefund(row);
+    await audit(tx, { ...meta, action: 'create', entity: 'billing_refund', entityId: row.id, after });
+    refunds.push(after);
+  }
+  return { creditNoteNo, amount, lines: noteLines, refunds };
 }
 
 // ================================================================================================================
@@ -1129,20 +1379,26 @@ export async function approveShift(id: string, input: In<typeof S.ApproveShift>,
 // Payments
 // ================================================================================================================
 
-/** Cash already taken: on this bill, and from this patient today (IST), both against the 269ST limit. */
-async function cashTaken(tx: Tx, invoiceId: string, patientId: string, now: Date) {
+/**
+ * Cash already taken: on this bill, and from this patient today (IST), both against the 269ST limit.
+ * A pharmacy walk-in has no patient record, so only the bill counts for them.
+ */
+async function cashTaken(tx: Tx, invoiceId: string, patientId: string | null, now: Date) {
   const dayStart = istInstant(dateIST(now), 0);
   const [onBill, today] = await Promise.all([
     tx.billingPayment.aggregate({
       where: { invoiceId, mode: 'CASH', status: 'CONFIRMED' },
       _sum: { amount: true },
     }),
-    tx.billingPayment.aggregate({
-      where: { patientId, mode: 'CASH', status: 'CONFIRMED', receivedAt: { gte: dayStart } },
-      _sum: { amount: true },
-    }),
+    patientId
+      ? tx.billingPayment.aggregate({
+          where: { patientId, mode: 'CASH', status: 'CONFIRMED', receivedAt: { gte: dayStart } },
+          _sum: { amount: true },
+        })
+      : null,
   ]);
-  return { onBill: n(onBill._sum.amount ?? 0n), today: n(today._sum.amount ?? 0n) };
+  const billCash = n(onBill._sum.amount ?? 0n);
+  return { onBill: billCash, today: today ? n(today._sum.amount ?? 0n) : billCash };
 }
 
 /**
@@ -1171,7 +1427,7 @@ export async function collectPayment(input: In<typeof S.CollectPayment>, meta: M
     const now = new Date();
     if (input.mode === 'CASH') {
       // One patient's cash payments wait for each other, so two counters cannot both slip under the limit.
-      await tx.$queryRaw`SELECT 1 AS ok FROM (SELECT pg_advisory_xact_lock(hashtextextended(${inv.patientId}, 0))) AS l`;
+      await tx.$queryRaw`SELECT 1 AS ok FROM (SELECT pg_advisory_xact_lock(hashtextextended(${inv.patientId ?? inv.id}, 0))) AS l`;
       const taken = await cashTaken(tx, inv.id, inv.patientId, now);
       if (taken.onBill + input.amount > cashLimit || taken.today + input.amount > cashLimit) {
         throw unprocessable(

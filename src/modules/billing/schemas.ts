@@ -27,6 +27,9 @@ const Note = z
 const Qty = z.number().int().min(1).max(999);
 
 export const InvoiceStatus = z.enum(['DRAFT', 'FINAL', 'CANCELLED']);
+export const InvoiceKind = z
+  .enum(['OP', 'PHARMACY'])
+  .openapi({ description: 'OP: OPD counter bill. PHARMACY: medical store sale (MRP includes GST)' });
 export const ChargeStatus = z.enum(['OPEN', 'BILLED', 'CANCELLED']);
 export const PaymentMode = z.enum(['CASH', 'UPI', 'CARD', 'CHEQUE']);
 export const DiscountReason = z.enum(['HARDSHIP', 'STAFF', 'SCHEME', 'COMPLAINT', 'VIP', 'OTHER']);
@@ -125,6 +128,7 @@ export const CancelInvoice = registry.register('CancelBillingInvoiceRequest', z.
 export const InvoiceListQuery = z
   .object({
     patientId: Uuid.optional(),
+    kind: InvoiceKind.optional(),
     status: InvoiceStatus.optional(),
     from: IsoDate.optional().openapi({ description: 'Made on or after this IST date (YYYY-MM-DD)' }),
     to: IsoDate.optional().openapi({ description: 'Made on or before this IST date (YYYY-MM-DD)' }),
@@ -142,6 +146,9 @@ const InvoiceLine = z.object({
   hsnSac: z.string().nullable(),
   qty: z.number().int(),
   rate: Paise,
+  taxInclusive: z.boolean().openapi({
+    description: 'true (pharmacy): rate includes GST; taxable and gst are worked back out of amount',
+  }),
   gross: Paise,
   lineDiscount: Paise.openapi({ description: "The line's own discount" }),
   discount: Paise.openapi({ description: 'lineDiscount + its share of the bill discount' }),
@@ -159,6 +166,7 @@ const Totals = z.object({
   net: Paise,
   paid: Paise,
   refunded: Paise,
+  credited: Paise.openapi({ description: 'Return credit notes (pharmacy returns)' }),
   due: Paise.openapi({ description: 'net minus paid' }),
 });
 export const DiscountRequest = registry.register(
@@ -187,7 +195,7 @@ export const Payment = registry.register(
     receiptNo: z.string().openapi({ example: 'RC/26-27/0000001' }),
     invoiceId: Uuid,
     invoiceNo: z.string().nullable(),
-    patientId: Uuid,
+    patientId: Uuid.nullable().openapi({ description: 'null for a pharmacy walk-in' }),
     mode: PaymentMode,
     amount: Paise,
     reference: z.string().nullable(),
@@ -222,8 +230,13 @@ export const Refund = registry.register(
 const InvoiceBase = {
   id: Uuid,
   invoiceNo: z.string().nullable().openapi({ description: 'Given at finalize', example: 'OP/26-27/0000001' }),
+  kind: InvoiceKind,
   status: InvoiceStatus,
   patient: PatientBrief,
+  customer: z
+    .object({ name: z.string(), mobile: z.string().nullable() })
+    .nullable()
+    .openapi({ description: 'A pharmacy walk-in without a patient record' }),
   visitId: Uuid.nullable(),
   payerType: z.object({ id: Uuid, code: z.string(), name: z.string() }).nullable(),
   totals: Totals,
@@ -253,7 +266,19 @@ export const Invoice = registry.register(
         amount: Paise,
         createdAt: DateTime,
       })
-      .nullable(),
+      .nullable()
+      .openapi({ description: 'The credit note that cancelled the whole bill' }),
+    returnNotes: z
+      .array(
+        z.object({
+          creditNoteNo: z.string(),
+          amount: Paise,
+          reason: z.string(),
+          lines: z.array(z.object({ lineId: Uuid, qty: z.number().int(), amount: Paise })),
+          createdAt: DateTime,
+        }),
+      )
+      .openapi({ description: 'Credit notes for returned units (pharmacy)' }),
     lines: z.array(InvoiceLine),
     payments: z.array(Payment),
     refunds: z.array(Refund),

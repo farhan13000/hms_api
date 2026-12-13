@@ -5,7 +5,7 @@
 //   3. a discount as a share of the gross, for the limit check: rounded UP (never in the user's favour)
 // A bill discount is spread over the lines in proportion to their gross, so line discounts add up to it exactly.
 
-import { assertPaise, sum } from '../../lib/money.js';
+import { assertPaise, percentageBp, sum } from '../../lib/money.js';
 
 /** lineDiscount: the line's own discount in paise (0 when left out). */
 export type LineInput = { qty: number; rate: number; gstRateBp: number; lineDiscount?: number };
@@ -31,11 +31,8 @@ function divHalfUp(a: bigint, b: bigint): bigint {
   return (a * 2n + b) / (2n * b);
 }
 
-/** `bp` basis points of `amount` paise, half up: percentageBp(10_000, 1800) → 1800 (18 % of ₹100). */
-export function percentageBp(amount: number, bp: number): number {
-  assertPaise(amount);
-  return Number(divHalfUp(BigInt(amount) * BigInt(bp), 10_000n));
-}
+/** `bp` basis points of `amount` paise, half up (lib/money, shared with stock GRN lines). */
+export { percentageBp };
 
 /**
  * Splits `total` over `weights` in proportion, in whole paise that add up exactly ("largest remainder"):
@@ -146,4 +143,61 @@ export function shiftExpected(
 export function shiftDifference(expected: PerMode, counted: PerMode): { total: number; anyMode: boolean } {
   const diffs = PAYMENT_MODES.map((m) => counted[m] - expected[m]);
   return { total: sum(diffs), anyMode: diffs.some((d) => d !== 0) };
+}
+
+// ---- pharmacy bills (A08): the price includes GST -----------------------------------------------------------------
+
+/**
+ * Works GST back out of an amount that already includes it (a medicine's MRP), with the same half-up rule:
+ *   taxable = amount x 10000 / (10000 + rate), half up;  gst = amount - taxable (so the two always add up).
+ * inclusiveSplit(11_200, 1200) → { taxable: 10_000, gst: 1_200 } (₹112 at 12 % GST).
+ */
+export function inclusiveSplit(amount: number, gstRateBp: number): { taxable: number; gst: number } {
+  assertPaise(amount);
+  if (gstRateBp < 0 || gstRateBp > 10_000) throw new RangeError(`GST rate ${gstRateBp} bp is out of range`);
+  const taxable = Number(divHalfUp(BigInt(amount) * 10_000n, BigInt(10_000 + gstRateBp)));
+  return { taxable, gst: amount - taxable };
+}
+
+/** A line of a tax-inclusive bill: qty x rate, where rate already contains GST (no discount: the rate is the price). */
+export type InclusiveLineInput = { qty: number; rate: number; gstRateBp: number };
+
+/**
+ * Every total of a tax-inclusive (pharmacy) bill: amount_i = qty x rate, GST worked back per line (inclusiveSplit),
+ * net = sum(amount_i) rounded to the rupee, roundOff = net - sum(amount_i).
+ */
+export function inclusiveBillTotals(lines: readonly InclusiveLineInput[]): BillTotals {
+  const out = lines.map((l) => {
+    const gross = assertPaise(l.qty * l.rate, 'line gross');
+    return { gross, discount: 0, ...inclusiveSplit(gross, l.gstRateBp), amount: gross };
+  });
+  const exact = sum(out.map((l) => l.amount));
+  const net = roundToRupee(exact);
+  return {
+    gross: exact,
+    discount: 0,
+    taxable: sum(out.map((l) => l.taxable)),
+    gst: sum(out.map((l) => l.gst)),
+    roundOff: net - exact,
+    net,
+    lines: out,
+  };
+}
+
+/**
+ * What a return of some units of a line is worth: the line amount for all units returned so far (half up), minus
+ * what the earlier returns already credited. Working on the running total means many small returns add up to
+ * exactly the line amount: returnCredit(1000, 3, 0, 1) → 333, then (1000, 3, 1, 2) → 667 - 333 = 334.
+ */
+export function returnCredit(
+  lineAmount: number,
+  lineQty: number,
+  returnedBefore: number,
+  qty: number,
+): number {
+  if (qty < 1 || returnedBefore < 0 || returnedBefore + qty > lineQty) {
+    throw new RangeError(`cannot return ${qty} of ${lineQty} (${returnedBefore} returned before)`);
+  }
+  const upTo = (q: number) => Number(divHalfUp(BigInt(lineAmount) * BigInt(q), BigInt(lineQty)));
+  return upTo(returnedBefore + qty) - upTo(returnedBefore);
 }

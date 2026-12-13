@@ -58,6 +58,16 @@ export function percentage(amount: number, ratePercent: number): number {
   return Number(divideRoundHalfUp(BigInt(amount) * bp, 10_000n));
 }
 
+/**
+ * `bp` basis points of `amount` paise, rounded half up: percentageBp(10_000, 1800) → 1800 (18 % of ₹100).
+ * GST of a line (billing, GRN lines) uses this; rates are stored as basis points, so no float ever appears.
+ */
+export function percentageBp(amount: number, bp: number): number {
+  assertPaise(amount);
+  if (!Number.isInteger(bp)) throw new RangeError(`basis points must be whole, got ${bp}`);
+  return Number(divideRoundHalfUp(BigInt(amount) * BigInt(bp), 10_000n));
+}
+
 /** Splits `amount` into n parts that differ by at most 1 paisa and add up exactly (earlier parts get extra). */
 export function splitEvenly(amount: number, parts: number): number[] {
   assertPaise(amount);

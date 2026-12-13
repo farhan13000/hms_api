@@ -4,6 +4,9 @@ import {
   discountBp,
   discountLimitFor,
   percentageBp,
+  inclusiveBillTotals,
+  inclusiveSplit,
+  returnCredit,
   roundToRupee,
   shiftDifference,
   shiftExpected,
@@ -154,5 +157,47 @@ describe('shift expected amounts', () => {
     expect(shiftDifference(e, { ...e, CASH: 85_900 })).toEqual({ total: -100, anyMode: true });
     // short in one mode, over in another: total 0 but still a difference
     expect(shiftDifference(e, { ...e, CASH: 85_900, UPI: 20_100 })).toEqual({ total: 0, anyMode: true });
+  });
+});
+
+describe('pharmacy bills: MRP includes GST', () => {
+  it('works GST back out of the amount, half up, and the two always add up', () => {
+    expect(inclusiveSplit(11_200, 1200)).toEqual({ taxable: 10_000, gst: 1_200 }); // ₹112 at 12 %
+    expect(inclusiveSplit(10_500, 500)).toEqual({ taxable: 10_000, gst: 500 });
+    expect(inclusiveSplit(9_999, 0)).toEqual({ taxable: 9_999, gst: 0 });
+    // ₹1 at 12 %: 100 x 10000 / 11200 = 89.29 → 89, GST 11
+    expect(inclusiveSplit(100, 1200)).toEqual({ taxable: 89, gst: 11 });
+    // ₹1.05 at 5 %: exactly 100 + 5
+    expect(inclusiveSplit(105, 500)).toEqual({ taxable: 100, gst: 5 });
+    for (const amount of [1, 7, 333, 12_345, 99_999]) {
+      for (const bp of [0, 500, 1200, 1800]) {
+        const s = inclusiveSplit(amount, bp);
+        expect(s.taxable + s.gst).toBe(amount);
+        expect(s.gst).toBeGreaterThanOrEqual(0);
+      }
+    }
+  });
+
+  it('bill totals: amount = qty x rate per line, GST inside, net rounded to the rupee', () => {
+    const t = inclusiveBillTotals([
+      { qty: 10, rate: 245, gstRateBp: 1200 }, // 10 tablets at ₹2.45 = ₹24.50
+      { qty: 1, rate: 8_990, gstRateBp: 500 }, // one syrup ₹89.90
+    ]);
+    expect(t.lines.map((l) => l.amount)).toEqual([2_450, 8_990]);
+    expect(t.lines[0]).toEqual({ gross: 2_450, discount: 0, taxable: 2_188, gst: 262, amount: 2_450 });
+    expect(t.lines[1]).toEqual({ gross: 8_990, discount: 0, taxable: 8_562, gst: 428, amount: 8_990 });
+    expect(t.gross).toBe(11_440);
+    expect(t.taxable + t.gst).toBe(11_440);
+    expect(t.net).toBe(11_400); // ₹114.40 → ₹114
+    expect(t.roundOff).toBe(-40);
+  });
+
+  it('return credit: running total, so small returns add up to exactly the line amount', () => {
+    expect(returnCredit(1_000, 3, 0, 1)).toBe(333);
+    expect(returnCredit(1_000, 3, 1, 1)).toBe(334); // 667 - 333
+    expect(returnCredit(1_000, 3, 2, 1)).toBe(333); // 1000 - 667
+    expect(returnCredit(1_000, 3, 0, 3)).toBe(1_000);
+    expect(() => returnCredit(1_000, 3, 2, 2)).toThrow(RangeError);
+    expect(() => returnCredit(1_000, 3, 0, 0)).toThrow(RangeError);
   });
 });
