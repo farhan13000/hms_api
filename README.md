@@ -177,3 +177,22 @@ sessionExpiresAt }` and sets the refresh cookie `hms_rt` (httpOnly, SameSite=Lax
   `GET /users/names?ids=` turns user ids into names for any signed-in user.
 - **PDFs** use the Noto fonts in `assets/fonts` (Hindi names, ₹). Bill PDF: `GET /billing/invoices/:id/pdf`.
 - New permissions and the CASH payer type need `pnpm db:seed` once. Spec coverage: `docs/checklists/M08.md`.
+
+## Medical store and stock (A08)
+
+- **Items and suppliers** (`stock.master`): `/stock/items` (code, name, generic, schedule NONE / H / H1 / X, HSN,
+  GST, pack size, barcode, reorder level), `/stock/suppliers`. A scanner types into `GET /stock/items/lookup?code=`
+  (barcode or item code) and gets the item with its sellable stock.
+- **Receiving** (`stock.receive`): `POST /stock/grns` (draft) → `PUT` to change → `POST /stock/grns/:id/finalize`
+  posts qty + free qty to the main store and the ledger (`GRN/…`). Returns to a supplier: `POST
+/stock/purchase-returns` (`stock.adjust`, `PRT/…`). Corrections: `POST /stock/adjustments` (reason), expired
+  stock: `POST /stock/write-offs`.
+- **Selling** (`pharmacy.sell`): `GET /pharmacy/fefo?itemId=&qty=` suggests batches; `POST /pharmacy/sales`
+  (`Idempotency-Key`) takes the stock and makes a final pharmacy bill (`PH/26-27/…`, MRP includes GST); take payment
+  with `POST /billing/payments`. Cancel an unpaid sale: `POST /pharmacy/sales/:id/cancel`; take back from a paid
+  one: `POST /pharmacy/sales/:id/returns` (`pharmacy.return`, credit note + refund requests in billing).
+- **Reports** (`stock.view` / `pharmacy.view`): `/stock/balances`, `/stock/near-expiry?days=30|60|90`,
+  `/stock/expired`, `/stock/reorder`, `/stock/ledger?itemId=|batchId=`, `/pharmacy/h1-register`,
+  `/pharmacy/reports/daily-sales?date=`.
+- The main store, `stock.master` and the new number series need `pnpm db:seed` once. Spec coverage:
+  `docs/checklists/M05.md`.

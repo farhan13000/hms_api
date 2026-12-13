@@ -243,3 +243,42 @@ Also decided while building (no spec conflict):
 - **Audit trail** per bill reads the shared audit table (`lib/audit.auditTrail`) for the bill, its charges,
   discount requests, payments and refunds. Names come from the users service (`GET /users/names`, any signed-in
   user: names only, no contact or roles).
+
+## 2026-12-13 · A08 medical store and stock
+
+- **Sale = bill**: a counter sale is finalized in one step. One transaction takes the stock (per batch), writes the
+  ledger and H1 register, and makes a FINAL billing invoice of kind `PHARMACY` (number `PH/26-27/0000001`, the
+  `PHARMACY_SALE` series changed from `PHS/2026-27/000001` while unused: GST allows 16 characters). Payment is taken
+  on that bill through `POST /billing/payments`; PHARMACIST now has `billing.view` + `billing.collect` (and opens a
+  cashier shift at the pharmacy counter).
+- **Walk-ins**: `billing_invoices.patient_id` and `billing_payments.patient_id` may be null, only for a pharmacy
+  bill, which then carries `customer_name` (+ mobile) (CHECK). The 269ST cash limit then counts that bill only.
+- **MRP includes GST**: pharmacy bill lines are `tax_inclusive`: amount = qty x rate (rate ≤ MRP), taxable =
+  amount x 10000 / (10000 + rate) half up, GST = amount - taxable (`rules.inclusiveSplit`). The bill total is
+  rounded to the rupee like OP bills. The line and bill CHECKs allow either form, by `tax_inclusive` / `kind`.
+- **Selling below MRP** needs `pharmacy.discount` and is at most `pharmacy.maxDiscountBp` below MRP (default 10 %),
+  else 422 `DISCOUNT_ABOVE_LIMIT`. No approval flow yet.
+- **Cancel vs return**: an unpaid sale is cancelled (stock back, the bill cancelled with a CANCEL credit note). A
+  fully paid sale is returned (within `pharmacy.returnWindowDays`, 7): a RETURN credit note for the units
+  (`rules.returnCredit`: running total, so partial returns add up to the line amount; the last unit back takes the
+  rest of the bill total, round-off included), `credited_paise` on the bill, and refund requests on the bill's
+  payments (oldest first) that go through the normal approve / pay-out flow. A partly paid sale can do neither
+  (409): collect or refund first. Billing's own cancel refuses pharmacy bills (409 `PHARMACY_BILL`). Credit notes
+  are now many per bill: one CANCEL at most (partial unique index), any number of RETURN.
+- **Stock moves** only through `stock.moveStock`: out = `UPDATE … WHERE qty + change >= 0 RETURNING qty` (no row =
+  409 `INSUFFICIENT_STOCK`), in = `INSERT … ON CONFLICT DO UPDATE`. The row lock makes `balance_after` exact. The
+  FEFO pick is read before the transaction (short transactions); if someone sells that batch meanwhile, the
+  decrement fails and the sale answers 409 (try again) instead of silently picking another batch.
+- **Quantities** are in the unit sold (tablet, bottle); `pack_size` is for display and GRN entry help. MRP and
+  purchase rate are stored per unit.
+- **Sellable**: expiry after today + `pharmacy.minShelfDaysAtSale` (30). This is separate from
+  `pharmacy.nearExpiryDays` (90, the report flag), so stock in its last 90 days can still be sold.
+- **GRN**: a draft, then finalize. Same item + batch no. = the same batch; a different expiry or MRP for it is 422
+  `BATCH_DETAILS_DIFFER`. Expiry within `stock.minShelfDaysAtGrn` (180, spec BR-17 "e.g. 6 months") is refused;
+  MRP below the purchase rate is refused. A supplier invoice number is unique per supplier (cancelled GRNs aside).
+- **Schedule X** sales are refused until the X / NDPS register exists (422 `SCHEDULE_X_NOT_SUPPORTED`). H and H1
+  need the doctor's name, registration no. and Rx reference; H1 rows go to `pharmacy_h1_register` (append-only).
+- **Batch mismatch** is 422 (the step) rather than 409 (spec error table): it is a check of what was sent.
+- **Transactions** that move several batches use 60 s instead of the 10 s default (`STOCK_TX`): a 30-line GRN makes
+  ~70 round trips to Neon.
+- **New permission** `stock.master` (items and suppliers): STORE_KEEPER (stock.*) and PHARMACIST.
