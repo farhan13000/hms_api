@@ -207,7 +207,8 @@ sessionExpiresAt }` and sets the refresh cookie `hms_rt` (httpOnly, SameSite=Lax
 - **Prescription**: `PUT /emr/visits/:visitId/prescription` (`emr.prescribe`) saves the draft lines (item master or
   free-text generic, dose, frequency "1-0-1" / BD / SOS, timing, days, route, English + Hindi instructions) and
   returns allergy / duplicate warnings; `POST …/prescription/sign` gives the Rx number (`RX/2026-27/…`);
-  `GET /emr/prescriptions/:id/pdf` prints it (A5).
+  `GET /emr/prescriptions/:id/pdf?size=A5|A4` prints it (A5 by default). The grid searches drugs with
+  `GET /emr/drugs?search=` (`emr.prescribe`: active items, name / generic / form / strength / schedule, no stock).
 - **Reading**: `GET /emr/visits/:visitId/summary` (vitals, note, prescription, alerts, `canSign`),
   `GET /emr/patients/:patientId/history` (`emr.view`).
 - **Templates** (`emr.write`, each user's own): `GET / POST /emr/templates`, `PATCH /emr/templates/:id`.

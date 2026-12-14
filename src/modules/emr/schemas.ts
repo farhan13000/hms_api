@@ -271,6 +271,31 @@ export const Prescription = registry.register(
   }),
 );
 
+// ---- drug search (prescription grid) ----------------------------------------------------------------------------
+export const DrugQuery = z.object({
+  search: z.string().trim().min(1).max(100).openapi({ description: 'Name, generic name, code or barcode' }),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
+export const DrugList = registry.register(
+  'EmrDrugList',
+  z.object({
+    items: z.array(
+      z.object({
+        id: Uuid,
+        code: z.string(),
+        name: z.string(),
+        genericName: z.string().nullable(),
+        form: z.string().nullable(),
+        strength: z.string().nullable(),
+        schedule: z.enum(['NONE', 'H', 'H1', 'X']),
+      }),
+    ),
+  }),
+);
+export const PdfQuery = z.object({
+  size: z.enum(['A5', 'A4']).default('A5').openapi({ description: 'Paper size (default A5)' }),
+});
+
 // ---- summary and history ----------------------------------------------------------------------------------------
 const VisitBrief = z.object({
   id: Uuid,
@@ -485,12 +510,18 @@ path(
     errors: [401, 403, 404, 409, 422],
   },
 );
-path('get', '/emr/prescriptions/{id}/pdf', 'getEmrPrescriptionPdf', 'Printed prescription, A5 (emr.view)', {
-  description: '409 RX_NOT_SIGNED for a draft.',
-  request: { params: IdParams },
-  ok: [200, 'PDF', 'pdf'],
-  errors: [401, 403, 404, 409],
-});
+path(
+  'get',
+  '/emr/prescriptions/{id}/pdf',
+  'getEmrPrescriptionPdf',
+  'Printed prescription, A5 or A4 (emr.view)',
+  {
+    description: '409 RX_NOT_SIGNED for a draft.',
+    request: { params: IdParams, query: PdfQuery },
+    ok: [200, 'PDF', 'pdf'],
+    errors: [401, 403, 404, 409],
+  },
+);
 path(
   'get',
   '/emr/patients/{patientId}/history',
@@ -523,5 +554,18 @@ path(
     request: { params: IdParams, ...body(UpdateTemplate) },
     ok: [200, 'Updated', Template],
     errors: [401, 403, 404, 409, 422],
+  },
+);
+path(
+  'get',
+  '/emr/drugs',
+  'searchEmrDrugs',
+  'Search active drugs of the item master for a prescription (emr.prescribe)',
+  {
+    description:
+      'Name, generic, form, strength and schedule only: no stock or prices. Best name match first.',
+    request: { query: DrugQuery },
+    ok: [200, 'Drugs', DrugList],
+    errors: [401, 403, 422],
   },
 );

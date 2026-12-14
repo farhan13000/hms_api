@@ -203,6 +203,7 @@ describe('OpenAPI', () => {
       ['/emr/templates', 'get', 'listEmrTemplates'],
       ['/emr/templates', 'post', 'createEmrTemplate'],
       ['/emr/templates/{id}', 'patch', 'updateEmrTemplate'],
+      ['/emr/drugs', 'get', 'searchEmrDrugs'],
     ];
     const wrong = expected.filter(([path, method, id]) => doc.paths[path]?.[method]?.operationId !== id);
     expect(wrong).toEqual([]);

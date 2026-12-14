@@ -319,3 +319,11 @@ Also decided while building (no spec conflict):
   vitals), diagnosis, Rx lines with the dose in 1-0-1 and in words (English + Hindi), timing in both languages, Hindi
   instructions, advice and follow-up date from the note. `lib/pdf.mixed` now keeps symbols such as "½" and "°" in the
   Latin font (Noto Sans Devanagari has no glyph for them).
+
+## 2026-12-14 · Gaps found at the A09 → W08 handoff
+
+- **Drug search for doctors**: DOCTOR has no `stock.view`, so the prescription grid gets its own
+  `GET /emr/drugs?search=&limit=` (`emr.prescribe`) through `stock.listItems`: active items only, and only name,
+  generic, form, strength and schedule (no stock balances or prices). Doctors still cannot open the stock screens.
+- **Paper size**: `GET /emr/prescriptions/:id/pdf?size=A5|A4` (default A5). A4 uses the same layout with wider dose /
+  timing columns and 10.5 pt text.

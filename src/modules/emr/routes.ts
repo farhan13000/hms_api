@@ -90,15 +90,18 @@ emrRouter.post(
 emrRouter.get(
   '/emr/prescriptions/:id/pdf',
   ...can('emr.view'),
-  validate({ params: S.IdParams }),
+  validate({ params: S.IdParams, query: S.PdfQuery }),
   async (req, res) => {
-    const { name, pdf } = await prescriptionPdf(req.params.id);
+    const { name, pdf } = await prescriptionPdf(req.params.id, req.query.size);
     res
       .type('application/pdf')
       .setHeader('Content-Disposition', `inline; filename="${name.replace(/[^A-Za-z0-9-]/g, '_')}.pdf"`)
       .send(pdf);
   },
 );
+emrRouter.get('/emr/drugs', ...can('emr.prescribe'), validate({ query: S.DrugQuery }), async (req, res) => {
+  res.json(await emr.searchDrugs(req.query));
+});
 
 emrRouter.get(
   '/emr/patients/:patientId/history',

@@ -391,17 +391,49 @@ describe('prescription', () => {
     const draft = ok<Rx>(await put(path, { items: rxLines() }));
     fails(await get(`/emr/prescriptions/${draft.id}/pdf`), 409, 'RX_NOT_SIGNED');
     ok(await post(`${path}/sign`));
-    const res = await get(`/emr/prescriptions/${draft.id}/pdf`, nurse)
-      .buffer(true)
-      .parse((r, cb) => {
-        const chunks: Buffer[] = [];
-        r.on('data', (c: Buffer) => chunks.push(c));
-        r.on('end', () => cb(null, Buffer.concat(chunks)));
-      });
-    expect(res.status).toBe(200);
-    expect(res.headers['content-type']).toContain('application/pdf');
-    expect((res.body as Buffer).subarray(0, 5).toString()).toBe('%PDF-');
+    const pdfOf = async (query: string) => {
+      const res = await get(`/emr/prescriptions/${draft.id}/pdf${query}`, nurse)
+        .buffer(true)
+        .parse((r, cb) => {
+          const chunks: Buffer[] = [];
+          r.on('data', (c: Buffer) => chunks.push(c));
+          r.on('end', () => cb(null, Buffer.concat(chunks)));
+        });
+      expect(res.status).toBe(200);
+      expect(res.headers['content-type']).toContain('application/pdf');
+      const text = (res.body as Buffer).toString('latin1');
+      expect(text.slice(0, 5)).toBe('%PDF-');
+      return text;
+    };
+    // the page box of A5 is 419.53 x 595.28 points, of A4 595.28 x 841.89
+    expect(await pdfOf('')).toContain('/MediaBox [0 0 419.53 595.28]');
+    expect(await pdfOf('?size=A4')).toContain('/MediaBox [0 0 595.28 841.89]');
+    fails(await get(`/emr/prescriptions/${draft.id}/pdf?size=LETTER`), 422, 'VALIDATION_FAILED');
     fails(await get(`/emr/prescriptions/${newId()}/pdf`), 404, 'RX_NOT_FOUND');
+  });
+});
+
+describe('drug search', () => {
+  it('finds active drugs by name or generic for whoever prescribes, without stock or prices', async () => {
+    type Drugs = { items: Record<string, unknown>[] };
+    const byName = ok<Drugs>(await get('/emr/drugs?search=augmentin'));
+    expect(byName.items.map((d) => d.id)).toContain(items.augmentin);
+    const found = byName.items.find((d) => d.id === items.augmentin)!;
+    expect(Object.keys(found).sort()).toEqual([
+      'code',
+      'form',
+      'genericName',
+      'id',
+      'name',
+      'schedule',
+      'strength',
+    ]);
+    expect(ok<Drugs>(await get('/emr/drugs?search=pantoprazole')).items.map((d) => d.id)).toContain(
+      items.pan,
+    );
+    expect(ok<Drugs>(await get('/emr/drugs?search=oldicillin')).items).toEqual([]);
+    fails(await get('/emr/drugs?search=pan', nurse), 403, 'PERMISSION_DENIED');
+    fails(await get('/emr/drugs?search='), 422, 'VALIDATION_FAILED');
   });
 });
 

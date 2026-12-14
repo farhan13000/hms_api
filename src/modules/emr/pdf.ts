@@ -1,4 +1,4 @@
-// The printed OPD prescription (spec W4 / "Numbers & formats"), A5 portrait: hospital header, the doctor's name,
+// The printed OPD prescription (spec W4 / "Numbers & formats"), A5 (default) or A4 portrait: hospital header, the doctor's name,
 // qualification and registration no., the patient, Rx lines with the dose in 1-0-1 form and in words (English and
 // Hindi), Hindi instructions, advice and the follow-up date. Hindi runs through mixed() so it gets the Devanagari font.
 import type { Content, TableCell } from 'pdfmake/interfaces.js';
@@ -38,13 +38,20 @@ const GENDER: Record<string, string> = { M: 'M', F: 'F', OTHER: 'Other', UNKNOWN
 /** "2027-01-04" → "04-01-2027" */
 const ddmmyyyy = (d: string) => d.split('-').reverse().join('-');
 
-export async function prescriptionPdf(id: string): Promise<{ name: string; pdf: Buffer }> {
+export type PaperSize = 'A5' | 'A4';
+/** Printable width in points (page width minus the 20 pt side margins). */
+const WIDTH: Record<PaperSize, number> = { A5: 420 - 40, A4: 595 - 40 };
+
+export async function prescriptionPdf(
+  id: string,
+  size: PaperSize = 'A5',
+): Promise<{ name: string; pdf: Buffer }> {
   const [data, hospital] = await Promise.all([prescriptionForPrint(id), hospitalForPrint()]);
-  return { name: `rx-${data.rx.rxNo ?? id}`, pdf: await renderPrescription(data, hospital) };
+  return { name: `rx-${data.rx.rxNo ?? id}`, pdf: await renderPrescription(data, hospital, size) };
 }
 
 /** The layout from plain data (no database). */
-export function renderPrescription(d: PrintData, h: Hospital): Promise<Buffer> {
+export function renderPrescription(d: PrintData, h: Hospital, size: PaperSize = 'A5'): Promise<Buffer> {
   const { rx, visit, doctor } = d;
   const p = visit.patient;
   const doctorLines = [
@@ -59,7 +66,7 @@ export function renderPrescription(d: PrintData, h: Hospital): Promise<Buffer> {
     ...(h.address ? [mixedText(h.address, { alignment: 'center', fontSize: 7 })] : []),
     ...(h.phone ? [{ text: `Ph: ${h.phone}`, alignment: 'center', fontSize: 7 } as Content] : []),
     {
-      canvas: [{ type: 'line', x1: 0, y1: 4, x2: 380, y2: 4, lineWidth: 0.8 }],
+      canvas: [{ type: 'line', x1: 0, y1: 4, x2: WIDTH[size], y2: 4, lineWidth: 0.8 }],
       margin: [0, 0, 0, 4],
     },
     {
@@ -137,7 +144,11 @@ export function renderPrescription(d: PrintData, h: Hospital): Promise<Buffer> {
       : []),
     { text: 'Rx', bold: true, fontSize: 14, margin: [0, 6, 0, 2] },
     {
-      table: { headerRows: 1, widths: [12, '*', 90, 58, 24], body: rows },
+      table: {
+        headerRows: 1,
+        widths: size === 'A4' ? [16, '*', 150, 95, 30] : [12, '*', 90, 58, 24],
+        body: rows,
+      },
       layout: 'lightHorizontalLines',
     },
     ...(d.advice
@@ -171,8 +182,10 @@ export function renderPrescription(d: PrintData, h: Hospital): Promise<Buffer> {
   ];
 
   return renderPdf({
-    pageSize: 'A5',
+    pageSize: size,
     pageMargins: [20, 20, 20, 24],
+    // A4 is for doctors who print on a full sheet: the same layout, slightly larger text
+    ...(size === 'A4' ? { defaultStyle: { fontSize: 10.5 } } : {}),
     info: { title: `Prescription ${rx.rxNo ?? ''}` },
     content,
   });

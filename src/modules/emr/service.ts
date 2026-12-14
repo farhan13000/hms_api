@@ -12,7 +12,7 @@ import { doctorForEmr } from '../masters/service.js';
 import { getVisit, listVisits } from '../opd/service.js';
 import { activeAlerts } from '../patient/service.js';
 import { getAppSetting } from '../settings/service.js';
-import { itemsByIds, type StockItemView } from '../stock/service.js';
+import { itemsByIds, listItems, type StockItemView } from '../stock/service.js';
 import { userNames } from '../users/service.js';
 import {
   allergyWarnings,
@@ -464,6 +464,22 @@ export async function prescriptionForPrint(id: string) {
     diagnosis: note?.diagnosis ?? '',
     advice: note?.advice ?? '',
     followUpDate: note?.followUpDate ? dbDateToString(note.followUpDate) : null,
+  };
+}
+
+/** Active drugs for the prescription grid's search (only what a prescription needs: no stock, no prices). */
+export async function searchDrugs(q: In<typeof S.DrugQuery>) {
+  const { items } = await listItems({ search: q.search, active: 'true', page: 1, pageSize: q.limit });
+  return {
+    items: items.map((i) => ({
+      id: i.id,
+      code: i.code,
+      name: i.name,
+      genericName: i.genericName,
+      form: i.form,
+      strength: i.strength,
+      schedule: i.schedule,
+    })),
   };
 }
 
