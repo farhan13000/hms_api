@@ -73,7 +73,8 @@ export const PERMISSIONS = [
     view: 'View medical records',
     write: 'Write clinical notes',
     prescribe: 'Write prescriptions',
-    sign: 'Sign clinical documents',
+    sign: 'Sign clinical documents (own visits)',
+    'sign.any': "Sign another doctor's notes and prescriptions",
   }),
   ...P('nursing', {
     view: 'View nursing records',
@@ -170,7 +171,11 @@ const DOCTOR = [
   'opd.queue.call',
   'opd.consult',
   'ipd.view',
-  'emr.*',
+  // not emr.sign.any: a doctor signs only the notes and prescriptions of their own visits (A09)
+  'emr.view',
+  'emr.write',
+  'emr.prescribe',
+  'emr.sign',
   'nursing.view',
   'lab.view',
   'lab.order',

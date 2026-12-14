@@ -577,6 +577,15 @@ async function livePatient(tx: Tx, id: string) {
   return row;
 }
 
+/** A patient's active banner alerts (the EMR checks prescriptions against allergy alerts, A09). */
+export async function activeAlerts(patientId: string) {
+  const rows = await prisma.patientAlert.findMany({
+    where: { patientId, isActive: true },
+    orderBy: { createdAt: 'asc' },
+  });
+  return rows.map(toAlert);
+}
+
 export function addAlert(patientId: string, input: In<typeof S.CreateAlert>, meta: Meta) {
   return prisma.$transaction(async (tx) => {
     await livePatient(tx, patientId);

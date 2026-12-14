@@ -540,6 +540,15 @@ export async function doctorForUser(userId: string) {
   return d ? { ...doctorBrief(d), isActive: d.isActive } : null;
 }
 
+/**
+ * A doctor with the sign-in link and registration details, or null: the EMR checks who may sign a visit's note and
+ * prints the doctor's name, qualification and registration no. on the prescription (A09).
+ */
+export async function doctorForEmr(id: string) {
+  const d = await prisma.mastersDoctor.findUnique({ where: { id }, include: doctorInclude });
+  return d ? toDoctor(d) : null;
+}
+
 /** Name and department of several doctors, for lists in other modules. */
 export async function doctorBriefs(ids: readonly string[]) {
   if (!ids.length) return new Map<string, ReturnType<typeof doctorBrief>>();

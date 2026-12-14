@@ -12,6 +12,7 @@ export const DOC_TYPES = {
   PHARMACY_SALE: { prefix: 'PH', label: 'Pharmacy bill', padding: 7, shortFy: true },
   GRN: { prefix: 'GRN', label: 'Goods received note', padding: 6, shortFy: false },
   PURCHASE_RETURN: { prefix: 'PRT', label: 'Purchase return (to supplier)', padding: 6, shortFy: false },
+  PRESCRIPTION: { prefix: 'RX', label: 'OPD prescription', padding: 6, shortFy: false },
 } as const;
 export type DocType = keyof typeof DOC_TYPES;
 export const DOC_TYPE_KEYS = Object.keys(DOC_TYPES) as [DocType, ...DocType[]];

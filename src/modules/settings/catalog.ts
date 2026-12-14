@@ -93,6 +93,22 @@ export const SETTINGS = {
     description:
       'Lowest selling price allowed below MRP, as a discount in basis points (1000 = 10 % off MRP); needs pharmacy.discount',
   }),
+  'emr.allergyClasses': define({
+    schema: z.record(
+      z.string().trim().toLowerCase().min(3).max(40),
+      z.array(z.string().trim().toLowerCase().min(3).max(40)).max(50),
+    ),
+    default: {
+      penicillin: ['penicillin', 'amoxicillin', 'amoxycillin', 'ampicillin', 'cloxacillin', 'piperacillin'],
+      cephalosporin: ['cef', 'ceph'],
+      sulfa: ['sulfa', 'sulpha', 'sulfamethoxazole', 'cotrimoxazole', 'co-trimoxazole', 'sulfasalazine'],
+      nsaid: ['ibuprofen', 'diclofenac', 'aceclofenac', 'naproxen', 'aspirin', 'mefenamic', 'ketorolac', 'nimesulide'],
+      quinolone: ['floxacin'],
+      macrolide: ['azithromycin', 'clarithromycin', 'erythromycin'],
+    },
+    description:
+      'Allergy groups for the prescription warning: an allergy alert naming the group (e.g. "penicillin") also warns on these drug names (part of a word is enough)',
+  }),
   'stock.minShelfDaysAtGrn': define({
     schema: z.number().int().min(0).max(1095),
     default: 180,

@@ -1364,3 +1364,170 @@ model PharmacyH1Register {
   @@index([itemId, at])
   @@map("pharmacy_h1_register")
 }
+
+// ---------------------------------------------------------------------------------------------
+// emr (A09): basic OPD EMR. One consult note and one prescription per OPD visit (opd_visits.id; no foreign key
+// across modules). Signed notes and prescriptions are locked by triggers; a change after signing is an addendum.
+// Encounters, care team, CPOE and CDS rules come later (A12 / A13).
+// ---------------------------------------------------------------------------------------------
+
+enum EmrDocStatus {
+  DRAFT
+  SIGNED
+}
+
+enum EmrRxTiming {
+  BEFORE_FOOD
+  AFTER_FOOD
+  WITH_FOOD
+  EMPTY_STOMACH
+  BEDTIME
+  ANY_TIME
+}
+
+enum EmrRxRoute {
+  ORAL
+  SUBLINGUAL
+  TOPICAL
+  INHALED
+  NASAL
+  EYE
+  EAR
+  RECTAL
+  VAGINAL
+  IV
+  IM
+  SC
+  OTHER
+}
+
+enum EmrTemplateType {
+  NOTE
+  RX_SET
+}
+
+/// One set of vitals taken at a visit (nurse or doctor). bmi is worked out by the server from weight and height.
+model EmrVitals {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  visitId      String   @map("visit_id") @db.Uuid
+  patientId    String   @map("patient_id") @db.Uuid
+  temperatureF Decimal? @map("temperature_f") @db.Decimal(4, 1)
+  pulse        Int?
+  bpSystolic   Int?     @map("bp_systolic")
+  bpDiastolic  Int?     @map("bp_diastolic")
+  respRate     Int?     @map("resp_rate")
+  spo2         Int?
+  weightKg     Decimal? @map("weight_kg") @db.Decimal(5, 2)
+  heightCm     Decimal? @map("height_cm") @db.Decimal(5, 1)
+  bmi          Decimal? @db.Decimal(4, 1)
+  /// true when a value outside the usual range was confirmed by the person entering it
+  outOfRange   Boolean  @default(false) @map("out_of_range")
+  recordedById String   @map("recorded_by_id") @db.Uuid
+  at           DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([visitId, at])
+  @@index([patientId, at])
+  @@map("emr_vitals")
+}
+
+/// The doctor's OPD consult note (SOAP in plain fields). Locked once SIGNED (trigger); corrections are addenda.
+model EmrConsultNote {
+  id           String            @id @default(uuid(7)) @db.Uuid
+  visitId      String            @unique @map("visit_id") @db.Uuid
+  patientId    String            @map("patient_id") @db.Uuid
+  /// the visit's doctor (masters_doctors.id)
+  doctorId     String            @map("doctor_id") @db.Uuid
+  complaints   String            @default("")
+  history      String            @default("")
+  examination  String            @default("")
+  diagnosis    String            @default("")
+  icd10Code    String?           @map("icd10_code")
+  advice       String            @default("")
+  followUpDate DateTime?         @map("follow_up_date") @db.Date
+  status       EmrDocStatus      @default(DRAFT)
+  signedAt     DateTime?         @map("signed_at") @db.Timestamptz(3)
+  signedById   String?           @map("signed_by_id") @db.Uuid
+  createdById  String            @map("created_by_id") @db.Uuid
+  updatedById  String            @map("updated_by_id") @db.Uuid
+  createdAt    DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+  addenda      EmrNoteAddendum[]
+
+  @@index([patientId, createdAt])
+  @@map("emr_consult_notes")
+}
+
+/// A correction or later finding added to a signed note. Append-only (trigger); the original stays as signed.
+model EmrNoteAddendum {
+  id       String         @id @default(uuid(7)) @db.Uuid
+  noteId   String         @map("note_id") @db.Uuid
+  note     EmrConsultNote @relation(fields: [noteId], references: [id], onDelete: Restrict)
+  text     String
+  reason   String
+  authorId String         @map("author_id") @db.Uuid
+  at       DateTime       @default(now()) @db.Timestamptz(3)
+
+  @@index([noteId, at])
+  @@map("emr_note_addenda")
+}
+
+/// The visit's prescription. rxNo is given when it is signed; locked once SIGNED (trigger). Never deleted.
+model EmrPrescription {
+  id          String                @id @default(uuid(7)) @db.Uuid
+  visitId     String                @unique @map("visit_id") @db.Uuid
+  patientId   String                @map("patient_id") @db.Uuid
+  doctorId    String                @map("doctor_id") @db.Uuid
+  rxNo        String?               @unique @map("rx_no")
+  status      EmrDocStatus          @default(DRAFT)
+  signedAt    DateTime?             @map("signed_at") @db.Timestamptz(3)
+  signedById  String?               @map("signed_by_id") @db.Uuid
+  createdById String                @map("created_by_id") @db.Uuid
+  updatedById String                @map("updated_by_id") @db.Uuid
+  createdAt   DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
+  items       EmrPrescriptionItem[]
+
+  @@index([patientId, createdAt])
+  @@map("emr_prescriptions")
+}
+
+/// One Rx line: a drug from the pharmacy item master (stockItemId) or a free-text generic name.
+/// frequency in Indian notation (morning-noon-night): "1-0-1", "0-0-1", "SOS"; OD / BD / TDS are turned into it.
+model EmrPrescriptionItem {
+  id             String          @id @default(uuid(7)) @db.Uuid
+  prescriptionId String          @map("prescription_id") @db.Uuid
+  prescription   EmrPrescription @relation(fields: [prescriptionId], references: [id], onDelete: Restrict)
+  lineNo         Int             @map("line_no")
+  stockItemId    String?         @map("stock_item_id") @db.Uuid
+  /// as printed: the item name (brand) or the free-text generic
+  drugName       String          @map("drug_name")
+  genericName    String?         @map("generic_name")
+  dose           String
+  frequency      String
+  timing         EmrRxTiming     @default(AFTER_FOOD)
+  durationDays   Int?            @map("duration_days")
+  route          EmrRxRoute      @default(ORAL)
+  instructionsEn String          @default("") @map("instructions_en")
+  instructionsHi String          @default("") @map("instructions_hi")
+
+  @@unique([prescriptionId, lineNo])
+  @@map("emr_prescription_items")
+}
+
+/// A doctor's own favourites: note templates and prescription sets. content is JSON checked by the service.
+model EmrTemplate {
+  id        String          @id @default(uuid(7)) @db.Uuid
+  /// the owner's sign-in account (auth_users.id)
+  ownerId   String          @map("owner_id") @db.Uuid
+  type      EmrTemplateType
+  name      String
+  content   Json
+  isActive  Boolean         @default(true) @map("is_active")
+  createdAt DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  /// a name is unique among the owner's active templates (a removed one frees its name)
+  @@unique([ownerId, type, name], map: "emr_templates_owner_name_active_key", where: raw("is_active"))
+  @@index([ownerId, type, isActive])
+  @@map("emr_templates")
+}
