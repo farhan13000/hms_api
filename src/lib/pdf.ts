@@ -62,14 +62,17 @@ const DEVA = /\p{Script_Extensions=Devanagari}|\u200C|\u200D/u;
 /**
  * Splits text into runs by script so each run gets a font that has its letters: "रमेश Kumar" →
  * [{ text: "रमेश ", font: NotoDeva }, { text: "Kumar" }]. Spaces, digits and punctuation stay with the run before
- * them (both fonts have them). Text without Devanagari comes back as a plain string.
+ * them when both fonts have them (plain digits and ASCII punctuation). Text without Devanagari comes back as a
+ * plain string.
  */
 export function mixed(text: string): string | { text: string; font?: string }[] {
   if (!DEVA.test(text)) return text;
   const runs: { text: string; deva: boolean }[] = [];
   for (const ch of text) {
     const isDeva = DEVA.test(ch);
-    const neutral = !isDeva && !/\p{L}/u.test(ch);
+    // only plain spaces, digits and ASCII punctuation may stay in a Devanagari run: symbols such as "½" or "°" are
+    // missing from Noto Sans Devanagari and would print as boxes, so they start a Latin run
+    const neutral = !isDeva && /[\s0-9.,:;!?()[\]\-/'"+&%]/.test(ch);
     const last = runs.at(-1);
     if (last && (last.deva === isDeva || neutral)) last.text += ch;
     else runs.push({ text: ch, deva: isDeva });
