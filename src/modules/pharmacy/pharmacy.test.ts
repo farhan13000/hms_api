@@ -38,6 +38,7 @@ type SaleLine = {
   mrp: number;
   amount: number;
   returnedQty: number;
+  dosage: string | null;
 };
 type Sale = {
   id: string;
@@ -70,6 +71,18 @@ type Invoice = {
   creditNote: { creditNoteNo: string; amount: number } | null;
   returnNotes: { creditNoteNo: string; amount: number }[];
   refunds: { id: string; status: string; amount: number }[];
+};
+type Quote = {
+  lines: {
+    lineIndex: number;
+    batchId: string;
+    qty: number;
+    rate: number;
+    amount: number;
+    schedule: string;
+  }[];
+  totals: { gross: number; taxable: number; gst: number; roundOff: number; net: number };
+  needsRx: boolean;
 };
 type Fefo = { available: number; short: boolean; picks: { batchId: string; qty: number }[] };
 
@@ -427,6 +440,74 @@ describe('sales', () => {
     fails(res, 409, 'INSUFFICIENT_STOCK');
     expect(problemOf(res).errors?.[0]?.path).toBe('body.lines.0.qty');
     expect(await balanceOf(b.id)).toBe(2);
+  });
+
+  it('quote: same batches and totals as the sale, nothing written; needsRx for Schedule H', async () => {
+    const item = await newItem();
+    const a = await stockUp(item.id, { qty: 4, days: 100, mrp: 245 });
+    const b = await stockUp(item.id, { qty: 10, days: 300, mrp: 250 });
+    const h = await newItem({ schedule: 'H' });
+    await stockUp(h.id, { qty: 5, mrp: 700 });
+    const lines = [{ itemId: item.id, qty: 6 }];
+    const ledgerBefore = await prisma.stockLedger.count({ where: { itemId: item.id } });
+
+    const q = ok<Quote>(await post('/pharmacy/sales/quote', { lines }));
+    expect(q.needsRx).toBe(false);
+    expect(q.lines.map((l) => [l.lineIndex, l.batchId, l.qty, l.rate, l.amount])).toEqual([
+      [0, a.id, 4, 245, 980],
+      [0, b.id, 2, 250, 500],
+    ]);
+    expect(q.totals).toEqual({
+      gross: 1_480,
+      taxable: q.totals.taxable,
+      gst: q.totals.gst,
+      roundOff: 20,
+      net: 1_500,
+    });
+    expect(q.totals.taxable + q.totals.gst).toBe(1_480);
+    expect(await balanceOf(a.id)).toBe(4);
+    expect(await prisma.stockLedger.count({ where: { itemId: item.id } })).toBe(ledgerBefore);
+
+    // a Schedule H line: the quote works without the prescriber and says it will be needed
+    const qh = ok<Quote>(
+      await post('/pharmacy/sales/quote', { lines: [...lines, { itemId: h.id, qty: 1 }] }),
+    );
+    expect(qh.needsRx).toBe(true);
+    expect(qh.lines.at(-1)).toMatchObject({ schedule: 'H', amount: 700 });
+
+    // the same checks as a sale
+    fails(
+      await post('/pharmacy/sales/quote', { lines: [{ itemId: item.id, qty: 99 }] }),
+      409,
+      'INSUFFICIENT_STOCK',
+    );
+    fails(
+      await post('/pharmacy/sales/quote', { lines: [{ itemId: item.id, qty: 1, batchId: a.id, rate: 300 }] }),
+      422,
+      'PRICE_ABOVE_MRP',
+    );
+    fails(await post('/pharmacy/sales/quote', { lines }, cashier), 403, 'PERMISSION_DENIED');
+
+    const s = ok<Sale>(await sell({ ...walkIn, lines }), 201);
+    expect((await invoice(s.invoiceId)).totals).toMatchObject(q.totals);
+  });
+
+  it('dosage per line is kept and returned; the list finds a sale by its bill number', async () => {
+    const item = await newItem();
+    await stockUp(item.id, { qty: 10 });
+    const s = ok<Sale>(
+      await sell({ ...walkIn, lines: [{ itemId: item.id, qty: 2, dosage: '  1-0-1 खाने के बाद ' }] }),
+      201,
+    );
+    expect(s.lines[0]!.dosage).toBe('1-0-1 खाने के बाद');
+    expect(ok<Sale>(await get(`/pharmacy/sales/${s.id}`)).lines[0]!.dosage).toBe('1-0-1 खाने के बाद');
+
+    const other = ok<Sale>(await sell({ ...walkIn, lines: [{ itemId: item.id, qty: 1 }] }), 201);
+    expect(other.lines[0]!.dosage).toBeNull();
+    const found = ok<{ items: { id: string }[] }>(
+      await get(`/pharmacy/sales?invoiceNo=${encodeURIComponent(s.invoiceNo.toLowerCase())}`),
+    );
+    expect(found.items.map((x) => x.id)).toEqual([s.id]);
   });
 
   it('permissions: a cashier sees sales but cannot sell; a store keeper cannot sell', async () => {

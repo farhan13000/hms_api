@@ -1284,6 +1284,7 @@ model PharmacySale {
 
   @@index([createdAt])
   @@index([patientId, createdAt])
+  @@index([invoiceNo])
   @@map("pharmacy_sales")
 }
 
@@ -1301,6 +1302,8 @@ model PharmacySaleLine {
   /// the line total on the bill
   amount        BigInt       @map("amount_paise")
   invoiceLineId String       @map("invoice_line_id") @db.Uuid
+  /// how to take it, printed on the bill (e.g. "1-0-1 खाने के बाद"); W07
+  dosage        String?
   returnedQty   Int          @default(0) @map("returned_qty")
   sortOrder     Int          @map("sort_order")
 

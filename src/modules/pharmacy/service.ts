@@ -16,7 +16,12 @@ import { newId } from '../../lib/ids.js';
 import { toPaise } from '../../lib/money.js';
 import { prisma, type Tx } from '../../lib/prisma.js';
 import { addDays, dateIST, dbDateToString, istInstant, stringToDbDate } from '../../lib/time.js';
-import { cancelPharmacyBill, createPharmacyBill, creditPharmacyReturn } from '../billing/service.js';
+import {
+  cancelPharmacyBill,
+  createPharmacyBill,
+  creditPharmacyReturn,
+  pharmacyBillTotals,
+} from '../billing/service.js';
 import { patientBriefs } from '../patient/service.js';
 import { getAppSetting } from '../settings/service.js';
 import { fefoPick, belowMrpBp } from '../stock/rules.js';
@@ -73,10 +78,16 @@ type Pick = {
   mrp: number;
   qty: number;
   rate: number;
+  dosage: string | null;
 };
+type SaleCart = In<typeof S.QuoteSale> &
+  Partial<Record<'prescriberName' | 'prescriberRegNo' | 'rxRef', string | null>>;
 
-/** Every check of a sale, before anything is written. Returns one pick per batch used. */
-async function planSale(input: In<typeof S.CreateSale>, seller: Seller) {
+/**
+ * Every check of a sale, before anything is written. Returns one pick per batch used.
+ * checkRx false (the quote): the prescriber is not asked for yet; needsRx says it will be.
+ */
+async function planSale(input: SaleCart, seller: Seller, checkRx = true) {
   const items = await itemsByIds(input.lines.map((l) => l.itemId));
   const store = await mainStoreId();
   const { isSellable } = await saleCutoff();
@@ -100,7 +111,7 @@ async function planSale(input: In<typeof S.CreateSale>, seller: Seller) {
         [{ path: at, message: 'Schedule X' }],
       );
     }
-    if ((item.schedule === 'H' || item.schedule === 'H1') && !rxMissing.length) {
+    if (checkRx && (item.schedule === 'H' || item.schedule === 'H1') && !rxMissing.length) {
       if (!input.prescriberName)
         rxMissing.push({ path: 'body.prescriberName', message: 'Required for Schedule H / H1' });
       if (!input.prescriberRegNo)
@@ -120,7 +131,7 @@ async function planSale(input: In<typeof S.CreateSale>, seller: Seller) {
   for (const [i, l] of input.lines.entries()) {
     const item = items.get(l.itemId)!;
     const at = (f: string) => `body.lines.${i}.${f}`;
-    let batches: Omit<Pick, 'rate' | 'lineIndex' | 'item'>[];
+    let batches: Omit<Pick, 'rate' | 'lineIndex' | 'item' | 'dosage'>[];
     if (l.batchId || l.scannedBatchNo) {
       // a chosen or scanned batch (spec BR-05): it must be this item's, and the pack in hand must be that batch
       const b = l.batchId
@@ -173,10 +184,50 @@ async function planSale(input: In<typeof S.CreateSale>, seller: Seller) {
           );
         }
       }
-      picks.push({ ...b, lineIndex: i, item, rate });
+      picks.push({ ...b, lineIndex: i, item, rate, dosage: l.dosage ?? null });
     }
   }
-  return { store, picks };
+  const needsRx = input.lines.some((l) => ['H', 'H1'].includes(items.get(l.itemId)!.schedule));
+  return { store, picks, needsRx };
+}
+
+const billLines = (picks: readonly Pick[]) =>
+  picks.map((p) => ({
+    description: lineText(p.item, p.batchNo, p.expiry),
+    hsnSac: p.item.hsn,
+    qty: p.qty,
+    rate: p.rate,
+    gstRateBp: p.item.gstRateBp,
+  }));
+
+/**
+ * What a cart would cost, without selling it (W07 counter): the same checks as a sale, the batches FEFO would take
+ * and the bill totals worked out by billing's rule. Nothing is written or held: stock may still change before the
+ * sale (the sale then answers 409 INSUFFICIENT_STOCK).
+ */
+export async function quoteSale(input: In<typeof S.QuoteSale>, seller: Seller) {
+  const { picks, needsRx } = await planSale(input, seller, false);
+  const t = pharmacyBillTotals(billLines(picks));
+  return {
+    lines: picks.map((p, k) => ({
+      lineIndex: p.lineIndex,
+      itemId: p.item.id,
+      itemName: p.item.name,
+      schedule: p.item.schedule,
+      batchId: p.batchId,
+      batchNo: p.batchNo,
+      expiry: p.expiry,
+      qty: p.qty,
+      rate: p.rate,
+      mrp: p.mrp,
+      gstRateBp: p.item.gstRateBp,
+      taxable: t.lines[k]!.taxable,
+      gst: t.lines[k]!.gst,
+      amount: t.lines[k]!.amount,
+    })),
+    totals: { gross: t.gross, taxable: t.taxable, gst: t.gst, roundOff: t.roundOff, net: t.net },
+    needsRx,
+  };
 }
 
 /** Sells medicines in one step (spec W2 / F2): stock out, bill, register. See the top of this file. */
@@ -235,13 +286,7 @@ export async function createSale(input: In<typeof S.CreateSale>, seller: Seller,
         patientId: input.patientId ?? null,
         customerName: input.patientId ? null : (input.customerName ?? null),
         customerMobile: input.patientId ? null : (input.customerMobile ?? null),
-        lines: picks.map((p) => ({
-          description: lineText(p.item, p.batchNo, p.expiry),
-          hsnSac: p.item.hsn,
-          qty: p.qty,
-          rate: p.rate,
-          gstRateBp: p.item.gstRateBp,
-        })),
+        lines: billLines(picks),
       },
       meta,
     );
@@ -271,6 +316,7 @@ export async function createSale(input: In<typeof S.CreateSale>, seller: Seller,
             gstRateBp: p.item.gstRateBp,
             amount: BigInt(p.qty * p.rate),
             invoiceLineId: bill.lineIds[k]!,
+            dosage: p.dosage,
             sortOrder: k + 1,
           })),
         },
@@ -360,6 +406,7 @@ async function toSale(s: SaleRow) {
         gstRateBp: l.gstRateBp,
         amount: n(l.amount),
         returnedQty: l.returnedQty,
+        dosage: l.dosage,
         invoiceLineId: l.invoiceLineId,
       };
     }),
@@ -386,7 +433,12 @@ const istRange = (from?: string, to?: string) =>
 
 export async function listSales(q: In<typeof S.SaleListQuery>) {
   const rows = await prisma.pharmacySale.findMany({
-    where: { patientId: q.patientId, status: q.status, createdAt: istRange(q.from, q.to) },
+    where: {
+      patientId: q.patientId,
+      invoiceNo: q.invoiceNo,
+      status: q.status,
+      createdAt: istRange(q.from, q.to),
+    },
     orderBy: { createdAt: 'desc' },
     take: q.limit,
   });

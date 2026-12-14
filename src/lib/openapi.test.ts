@@ -176,6 +176,7 @@ describe('OpenAPI', () => {
       ['/stock/reorder', 'get', 'listStockReorder'],
       ['/pharmacy/fefo', 'get', 'getPharmacyFefo'],
       ['/pharmacy/sales', 'post', 'createPharmacySale'],
+      ['/pharmacy/sales/quote', 'post', 'quotePharmacySale'],
       ['/pharmacy/sales', 'get', 'listPharmacySales'],
       ['/pharmacy/sales/{id}', 'get', 'getPharmacySale'],
       ['/pharmacy/sales/{id}/cancel', 'post', 'cancelPharmacySale'],

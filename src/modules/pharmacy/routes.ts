@@ -19,6 +19,10 @@ pharmacyRouter.get('/pharmacy/fefo', ...sell, validate({ query: S.FefoQuery }), 
   res.json(await pharmacy.fefo(req.query.itemId, req.query.qty));
 });
 
+pharmacyRouter.post('/pharmacy/sales/quote', ...sell, validate({ body: S.QuoteSale }), async (req, res) => {
+  const canDiscount = await hasPermission(req.user!.roles, 'pharmacy.discount');
+  res.json(await pharmacy.quoteSale(req.body, { canDiscount }));
+});
 pharmacyRouter.post(
   '/pharmacy/sales',
   ...sell,

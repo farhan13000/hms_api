@@ -68,7 +68,51 @@ const SaleLineInput = z.object({
   rate: Paise.optional().openapi({
     description: 'Selling price per unit, GST included. Left out: MRP. Above MRP: 422 PRICE_ABOVE_MRP',
   }),
+  dosage: z
+    .string()
+    .trim()
+    .max(200)
+    .optional()
+    .transform((v) => (v ? v : undefined))
+    .openapi({ description: 'How to take it, printed on the bill (any language), e.g. "1-0-1 खाने के बाद"' }),
 });
+export const QuoteSale = registry.register(
+  'QuotePharmacySaleRequest',
+  z.object({ lines: z.array(SaleLineInput).min(1, 'At least one medicine').max(50) }),
+);
+export const SaleQuote = registry.register(
+  'PharmacySaleQuote',
+  z.object({
+    lines: z.array(
+      z.object({
+        lineIndex: z.number().int().openapi({ description: 'Which request line this comes from (0-based)' }),
+        itemId: Uuid,
+        itemName: z.string(),
+        schedule: z.enum(['NONE', 'H', 'H1', 'X']),
+        batchId: Uuid,
+        batchNo: z.string(),
+        expiry: IsoDate,
+        qty: z.number().int(),
+        rate: Paise,
+        mrp: Paise,
+        gstRateBp: z.number().int(),
+        taxable: Paise,
+        gst: Paise,
+        amount: Paise,
+      }),
+    ),
+    totals: z.object({
+      gross: Paise.openapi({ description: 'Sum of the line amounts (GST included)' }),
+      taxable: Paise,
+      gst: Paise,
+      roundOff: z.number().int(),
+      net: Paise.openapi({ description: 'What the bill will be, rounded to the rupee' }),
+    }),
+    needsRx: z
+      .boolean()
+      .openapi({ description: 'A Schedule H / H1 line is in the cart: the prescriber details are required' }),
+  }),
+);
 export const CreateSale = registry.register(
   'CreatePharmacySaleRequest',
   z
@@ -127,6 +171,7 @@ const SaleLine = z.object({
   gstRateBp: z.number().int(),
   amount: Paise,
   returnedQty: z.number().int(),
+  dosage: z.string().nullable(),
   invoiceLineId: Uuid,
 });
 const SaleReturn = z.object({
@@ -174,6 +219,13 @@ export const Sale = registry.register(
 export const SaleListQuery = z
   .object({
     patientId: Uuid.optional(),
+    invoiceNo: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .max(30)
+      .optional()
+      .openapi({ description: 'The bill number, e.g. PH/26-27/0000001 (scanned from the bill)' }),
     status: SaleStatus.optional(),
     from: IsoDate.optional(),
     to: IsoDate.optional(),
@@ -280,6 +332,15 @@ path('get', '/pharmacy/fefo', 'getPharmacyFefo', 'Batches to sell from, earliest
   request: { query: FefoQuery },
   ok: [200, 'Suggested batches', Fefo],
   errors: [401, 403, 404, 422],
+});
+path('post', '/pharmacy/sales/quote', 'quotePharmacySale', 'Price a cart without selling it', {
+  description:
+    'Same checks as a sale (batch, MRP, discount limit, stock) but writes nothing: the batches FEFO would take, ' +
+    'GST worked back out of each line and the rounded bill total. The prescriber is checked only at the sale ' +
+    '(needsRx says it will be asked for).',
+  request: { body: json(QuoteSale) },
+  ok: [200, 'Quote', SaleQuote],
+  errors: [400, 401, 403, 404, 409, 422],
 });
 path('post', '/pharmacy/sales', 'createPharmacySale', 'Sell medicines (one step: stock out + final bill)', {
   description:

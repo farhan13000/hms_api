@@ -1098,6 +1098,9 @@ export async function createPharmacyBill(tx: Tx, input: PharmacyBillInput, meta:
   return { id: created.id, invoiceNo, net: t.net, lineIds };
 }
 
+/** The totals a pharmacy bill of these lines would have (for the counter's quote; nothing is written). */
+export const pharmacyBillTotals = (lines: readonly PharmacyBillLine[]) => inclusiveBillTotals(lines);
+
 async function lockPharmacyBill(tx: Tx, id: string) {
   const inv = await lockInvoice(tx, id);
   if (inv.kind !== 'PHARMACY') throw conflict('INVALID_STATUS', 'This is not a pharmacy bill.');
