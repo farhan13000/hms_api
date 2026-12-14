@@ -196,3 +196,20 @@ sessionExpiresAt }` and sets the refresh cookie `hms_rt` (httpOnly, SameSite=Lax
   `/pharmacy/reports/daily-sales?date=`.
 - The main store, `stock.master` and the new number series need `pnpm db:seed` once. Spec coverage:
   `docs/checklists/M05.md`.
+
+## OPD EMR (A09)
+
+- **Vitals** (`nursing.vitals.record` or `emr.write`): `POST /emr/visits/:visitId/vitals`; BMI is worked out; an
+  unusual value needs `confirmOutOfRange: true`.
+- **Consult note**: `PUT /emr/visits/:visitId/note` saves the draft (`emr.write`), `POST …/note/sign` signs it
+  (`emr.sign`, the visit's doctor or `emr.sign.any`). A signed note is locked; corrections go to
+  `POST …/note/addenda` (text + reason).
+- **Prescription**: `PUT /emr/visits/:visitId/prescription` (`emr.prescribe`) saves the draft lines (item master or
+  free-text generic, dose, frequency "1-0-1" / BD / SOS, timing, days, route, English + Hindi instructions) and
+  returns allergy / duplicate warnings; `POST …/prescription/sign` gives the Rx number (`RX/2026-27/…`);
+  `GET /emr/prescriptions/:id/pdf` prints it (A5).
+- **Reading**: `GET /emr/visits/:visitId/summary` (vitals, note, prescription, alerts, `canSign`),
+  `GET /emr/patients/:patientId/history` (`emr.view`).
+- **Templates** (`emr.write`, each user's own): `GET / POST /emr/templates`, `PATCH /emr/templates/:id`.
+- `emr.sign.any` and the PRESCRIPTION number series need `pnpm db:seed` once. Allergy groups for the warning: setting
+  `emr.allergyClasses`. Spec coverage: `docs/checklists/M04.md`.

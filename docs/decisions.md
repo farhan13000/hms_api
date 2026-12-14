@@ -282,3 +282,40 @@ Also decided while building (no spec conflict):
 - **Transactions** that move several batches use 60 s instead of the 10 s default (`STOCK_TX`): a 30-line GRN makes
   ~70 round trips to Neon.
 - **New permission** `stock.master` (items and suppliers): STORE_KEEPER (stock.*) and PHARMACIST.
+
+## 2026-12-14 · A09 basic OPD EMR
+
+- **One note and one prescription per OPD visit** (`visit_id` unique), keyed by the OPD visit id; no encounter or
+  care-team tables yet (A12). Visit, doctor, patient, item and user data come through the opd / masters / patient /
+  stock / users services (`getVisit`, `doctorForEmr`, `activeAlerts`, `itemsByIds`, `userNames`).
+- **Signed = locked, twice over**: the service answers 409 `NOTE_LOCKED` / `RX_LOCKED` (with a `FOR UPDATE` row lock so
+  save and sign cannot cross), and triggers refuse any UPDATE / DELETE of a signed note or prescription and any change
+  to a signed prescription's lines. Addenda are append-only (trigger), with a reason (≥ 3 characters).
+- **Who signs**: the user linked to the visit's doctor in the doctor master, or a holder of the new permission
+  `emr.sign.any` (403 `NOT_VISITS_DOCTOR` otherwise). DOCTOR's default list changed from `emr.*` to view / write /
+  prescribe / sign so doctors do not get `emr.sign.any`; only ADMIN (super role) has it by default. Any `emr.write`
+  user may save a draft (a resident or the nurse-assisted desk); signing is the doctor's.
+- **Vitals**: `nursing.vitals.record` or `emr.write`. Impossible values are 422 `VALIDATION_FAILED`; values outside the
+  usual range (`rules.USUAL_RANGE`, spec example temp 90–110 °F) are 422 `VITALS_OUT_OF_RANGE` unless
+  `confirmOutOfRange`, and the row keeps `out_of_range = true`. BMI is computed from the same entry's weight and height.
+  Stored as numeric (temperature 1 decimal, weight 2, height 1), not floats.
+- **Frequency** is stored in the Indian notation the patient reads: "1-0-1", "½-0-½", "1-1-1-1", "SOS", "STAT"; OD / BD
+  / TDS / QID / HS are turned into it (`rules.parseFrequency`). `perDay` and `courseUnits` (perDay × days, rounded up)
+  are worked out on read.
+- **Allergy warning without an allergy table**: the spec's allergy entity is not built yet, so the check reads the
+  patient's active banner alerts that mention "allerg", takes their words (≥ 4 letters, not "allergy / severe /
+  reaction …") and warns when a word is part of the drug's name or generic, or names a group in the setting
+  `emr.allergyClasses` (e.g. penicillin → amoxicillin, ampicillin …) one of whose members is. Warnings never block
+  (step: "warn, do not block"); the warnings present at signing are written into the sign audit row.
+- **Duplicate warning**: the same generic (case / space-insensitive) or the same item on two lines.
+- **Rx number** `RX/2026-27/000001`: lib/numbering only does per-financial-year series, so not the spec's
+  `RX-YYMMDD-SEQ5` (open question). Given at signing, inside the sign transaction.
+- **Draft lines are replaced** as a whole on each save (delete + insert inside the transaction, audited before / after);
+  a signed prescription is never deleted.
+- **Templates** belong to the signed-in user (`owner_id` = auth user), type NOTE or RX_SET, JSON content checked with
+  the same schemas as a note / Rx line (RX_SET lines must still be active items). Name unique among the owner's active
+  templates (partial unique index); "remove" = `isActive: false`.
+- **PDF** A5: hospital header, doctor's name, qualification, registration no. and council, patient, weight (latest
+  vitals), diagnosis, Rx lines with the dose in 1-0-1 and in words (English + Hindi), timing in both languages, Hindi
+  instructions, advice and follow-up date from the note. `lib/pdf.mixed` now keeps symbols such as "½" and "°" in the
+  Latin font (Noto Sans Devanagari has no glyph for them).
