@@ -11,6 +11,7 @@ import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { requestId } from './middleware/requestId.js';
 import { authRouter } from './modules/auth/routes.js';
 import { billingRouter } from './modules/billing/routes.js';
+import { emrRouter } from './modules/emr/routes.js';
 import { filesRouter } from './modules/files/routes.js';
 import { healthRouter } from './modules/health/routes.js';
 import { mastersRouter } from './modules/masters/routes.js';
@@ -49,6 +50,7 @@ api.use(opdRouter);
 api.use(billingRouter);
 api.use(stockRouter);
 api.use(pharmacyRouter);
+api.use(emrRouter);
 
 api.get('/openapi.json', (_req, res) => {
   res.json(buildOpenApiDocument());

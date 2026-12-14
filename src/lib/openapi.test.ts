@@ -187,4 +187,24 @@ describe('OpenAPI', () => {
     const wrong = expected.filter(([path, method, id]) => doc.paths[path]?.[method]?.operationId !== id);
     expect(wrong).toEqual([]);
   });
+
+  it('lists the A09 EMR endpoints', async () => {
+    const doc = bodyOf<Doc>(await request(app).get('/api/v1/openapi.json'));
+    const expected: [string, string, string][] = [
+      ['/emr/visits/{visitId}/vitals', 'post', 'recordEmrVitals'],
+      ['/emr/visits/{visitId}/summary', 'get', 'getEmrVisitSummary'],
+      ['/emr/visits/{visitId}/note', 'put', 'saveEmrNote'],
+      ['/emr/visits/{visitId}/note/sign', 'post', 'signEmrNote'],
+      ['/emr/visits/{visitId}/note/addenda', 'post', 'addEmrNoteAddendum'],
+      ['/emr/visits/{visitId}/prescription', 'put', 'saveEmrPrescription'],
+      ['/emr/visits/{visitId}/prescription/sign', 'post', 'signEmrPrescription'],
+      ['/emr/prescriptions/{id}/pdf', 'get', 'getEmrPrescriptionPdf'],
+      ['/emr/patients/{patientId}/history', 'get', 'getEmrPatientHistory'],
+      ['/emr/templates', 'get', 'listEmrTemplates'],
+      ['/emr/templates', 'post', 'createEmrTemplate'],
+      ['/emr/templates/{id}', 'patch', 'updateEmrTemplate'],
+    ];
+    const wrong = expected.filter(([path, method, id]) => doc.paths[path]?.[method]?.operationId !== id);
+    expect(wrong).toEqual([]);
+  });
 });
