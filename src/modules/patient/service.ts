@@ -676,3 +676,42 @@ export async function patientBriefs(ids: readonly string[]) {
   });
   return new Map(rows.map((r) => [r.id, toBrief(r)]));
 }
+
+/**
+ * A patient who may be admitted (IPD, A11): the same blocking as patientForVisit, plus the MLC flag that the
+ * admission copies and the date of birth for the paediatric-ward rule.
+ */
+export async function patientForAdmission(id: string) {
+  const row = await prisma.patientPatient.findUnique({
+    where: { id },
+    select: { ...briefSelect, isMlc: true },
+  });
+  if (!row) throw patientNotFound();
+  if (row.status === 'MERGED') throw merged(row);
+  if (row.status === 'DECEASED' || row.status === 'INACTIVE') {
+    throw new AppError(423, 'PATIENT_BLOCKED', `This patient's record is ${row.status.toLowerCase()}.`);
+  }
+  return { ...toBrief(row), isMlc: row.isMlc };
+}
+
+/**
+ * Marks a patient deceased, inside the caller's transaction (IPD discharge of type EXPIRED, A11).
+ * New visits and admissions are then refused with 423 PATIENT_BLOCKED. A merged record is left alone.
+ */
+export async function markDeceased(tx: Tx, id: string, meta: Meta) {
+  const before = await tx.patientPatient.findUnique({ where: { id }, select: { id: true, status: true } });
+  if (!before) throw patientNotFound();
+  if (before.status === 'DECEASED' || before.status === 'MERGED') return;
+  await tx.patientPatient.update({
+    where: { id },
+    data: { status: 'DECEASED', version: { increment: 1 } },
+  });
+  await audit(tx, {
+    ...meta,
+    action: 'mark_deceased',
+    entity: ENTITY,
+    entityId: id,
+    before: { status: before.status },
+    after: { status: 'DECEASED' },
+  });
+}

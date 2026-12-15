@@ -559,6 +559,16 @@ export async function doctorBriefs(ids: readonly string[]) {
   return new Map(rows.map((r) => [r.id, doctorBrief(r)]));
 }
 
+/** Name, code and status of several departments (active or not), for lists in other modules (IPD, A11). */
+export async function departmentBriefs(ids: readonly string[]) {
+  if (!ids.length) return new Map<string, { id: string; code: string; name: string; isActive: boolean }>();
+  const rows = await prisma.mastersDepartment.findMany({
+    where: { id: { in: [...new Set(ids)] } },
+    select: { id: true, code: true, name: true, isActive: true },
+  });
+  return new Map(rows.map((r) => [r.id, r]));
+}
+
 // ================================================================================================================
 // For billing (A07)
 // ================================================================================================================

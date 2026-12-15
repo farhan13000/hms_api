@@ -123,6 +123,67 @@ export const SETTINGS = {
     default: 180,
     description: 'Stock received with less shelf life than this many days is refused at GRN (spec BR-17)',
   }),
+  'ipd.reservationHoldHours': define({
+    schema: z.number().int().min(1).max(48),
+    default: 4,
+    description:
+      'A bed reserved for an admission request (or a transfer) goes back to Available after this many hours',
+  }),
+  'ipd.tempAbsenceMaxHours': define({
+    schema: z.number().int().min(1).max(72),
+    default: 12,
+    description: 'Longest temporary absence (dialysis, cath lab, OT) before the bed board flags it overdue',
+  }),
+  'ipd.paediatricMaxAgeYears': define({
+    schema: z.number().int().min(1).max(21),
+    default: 14,
+    description:
+      'Oldest patient (in completed years) a PAEDIATRIC ward accepts without a gender-rule override',
+  }),
+  'ipd.attendantLimits': define({
+    schema: z.record(
+      z.enum(['GENERAL', 'SEMI_PRIVATE', 'PRIVATE', 'ICU', 'NICU', 'HDU', 'ER', 'DAYCARE']),
+      z.number().int().min(0).max(5),
+    ),
+    default: { GENERAL: 1, SEMI_PRIVATE: 1, PRIVATE: 2, ICU: 1, NICU: 1, HDU: 1, ER: 1, DAYCARE: 1 },
+    description: 'How many active attendant passes a patient may have, by ward type (spec BR-15)',
+  }),
+  'ipd.icuVisitingHours': define({
+    schema: z.array(z.object({ from: Time24h, to: Time24h })).max(6),
+    default: [
+      { from: '11:00', to: '12:00' },
+      { from: '17:00', to: '18:00' },
+    ],
+    description:
+      'Visiting slots (IST) for ICU / NICU / HDU wards; a visitor pass scanned outside them is refused',
+  }),
+  'ipd.dischargeChecklist': define({
+    schema: z
+      .array(
+        z.object({
+          item: z.enum(['SUMMARY', 'NURSING', 'PHARMACY', 'REPORTS', 'BILLING', 'TPA']),
+          mandatory: z.boolean(),
+        }),
+      )
+      .min(1)
+      .max(6)
+      .refine((items) => new Set(items.map((i) => i.item)).size === items.length, 'Each item at most once'),
+    default: [
+      { item: 'SUMMARY', mandatory: true },
+      { item: 'NURSING', mandatory: true },
+      { item: 'PHARMACY', mandatory: true },
+      { item: 'REPORTS', mandatory: false },
+      { item: 'BILLING', mandatory: true },
+      { item: 'TPA', mandatory: true },
+    ],
+    description:
+      'Discharge clearances created when discharge is advised; TPA applies only to non-cash payers. Mandatory items must be Done before a normal discharge (spec BR-11)',
+  }),
+  'ipd.cleaningTargetMinutes': define({
+    schema: z.number().int().min(5).max(240),
+    default: 45,
+    description: 'Bed turnaround target: a bed cleaning longer than this is flagged on the bed board',
+  }),
 } as const;
 
 export type SettingKey = keyof typeof SETTINGS;

@@ -50,6 +50,10 @@ export const ProblemSchema = registry.register(
         .string()
         .openapi({ description: 'APPOINTMENT_EXISTS only: the booking to check in instead' })
         .optional(),
+      suggestions: z
+        .array(z.object({ bedId: z.string(), code: z.string() }))
+        .openapi({ description: 'BED_NOT_AVAILABLE only: free beds that fit the request (best first)' })
+        .optional(),
     })
     .openapi({ description: 'RFC 7807 problem details' }),
 );
