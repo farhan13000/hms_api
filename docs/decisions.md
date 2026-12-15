@@ -383,3 +383,48 @@ Also decided while building (no spec conflict):
   `ipd/<admissionId>/<id>.<ext>`; no multipart library.
 - **For other modules**: `currentLocation(patientId)` (pharmacy, A13) and `bedTimeline(admissionId)` (billing, A14)
   are pull functions; events / notifications come with lib/jobs later.
+
+## 2026-12-15 · Inpatient EMR and nursing (A12)
+
+- **Keyed by the IPD admission.** Orders, IP notes, the discharge summary, the death record, ward vitals and every
+  nursing table carry `admission_id` (+ `patient_id`); there is no encounter or care-team table yet (open question).
+  Admission data comes only through `ipd.admissionForEmr` / `activeAdmissionsForEmr`; recording needs ADMITTED or
+  DISCHARGE_ADVISED (409 INVALID_STATE).
+- **Module boundaries.** `emr/ip-*` owns orders, notes, summary, death record and `emr_vitals` (ward vitals are
+  written through `emr.recordWardVitals`, `visit_id` is now nullable with a one-of CHECK). `nursing/*` owns the
+  assessment, scores, I/O, notes, handovers, tasks and the MAR. `nursing/mar.ts` takes plain order data, so the EMR
+  order service schedules and cancels doses without a circular import; nursing reads orders through the EMR service.
+- **Orders** are numbered `ORD/2026-27/000001`. Medication frequency is A09's notation (1-0-1, BD, TDS, HS …) or
+  Q1H … Q24H, STAT, SOS; SOS (or `prn: true`) is never scheduled, each dose is recorded when given. High-risk =
+  part of the drug / generic name in `emr.highRiskDrugs`. Allergy and duplicate (against running orders) warnings are
+  stored on the order and never block. Medication orders need `emr.prescribe`, other orders `emr.write`. Stop needs a
+  reason: CANCELLED when nothing was given (or for a lab / radiology / procedure order), DISCONTINUED after a dose (or
+  a running diet / nursing instruction). No verbal orders and no resident co-sign yet (no such roles).
+- **MAR schedule**: 3-slot frequencies at `nursing.marSlotTimes.three` (08:00 / 14:00 / 20:00 IST), 4-slot at `.four`
+  (06 / 12 / 18 / 22), every-N-hours from the start time; dose per slot = order dose × the slot's units. A set course
+  is generated whole (capped 30 days), an open order 48 h ahead and topped up when the MAR is read (unique
+  (order, time) makes this idempotent). Stopping or completing an order cancels the DUE doses from now on; earlier
+  ones stay (given / held / missed). OVERDUE / MISSED are read-time states (past ± window / 4 windows).
+- **Administration checks** all run before anything is written: wristband = the IP number or the UHID (422
+  PATIENT_MISMATCH), scanned item = the ordered item or has the ordered generic (DRUG_MISMATCH; generic substitution
+  by the pharmacy is allowed), dose = as due (DOSE_MISMATCH), outside ± `nursing.marWindowMinutes` needs a reason and
+  is marked late, a high-risk drug needs a witness who signs in with username + password (`auth.verifyWitness`: needs
+  `nursing.mar.administer`, a different person, wrong passwords count toward that account's lockout). A recorded dose
+  never changes (trigger).
+- **IP notes** are drafted and signed by their writer (403 NOT_AUTHOR); signed = locked (409 + trigger), addenda with a
+  reason. A note written over an hour after `eventAt` is a late entry (spec BR-02). Signing a CONSULTANT_VISIT note
+  adds one billing charge (`sourceModule` IPD_VISIT, `sourceRef` the note) at the visiting doctor's consultation fee;
+  `billing_charges` has no admission column yet, so A14 finds IPD charges by patient + source (A14 to decide).
+- **Discharge summary** is auto-drafted once (provisional diagnosis as the final diagnosis, first progress note's
+  subjective, procedure / lab / radiology orders, the admission line, running non-SOS medicines). The admission's
+  doctor (linked user) or `emr.sign.any` signs, only after discharge is advised (or after discharge), with final
+  diagnosis, ICD-10 and condition at discharge. Signing clears the SUMMARY checklist item in the same transaction
+  (`ipd.markSummaryItemDone`). Advising discharge again rebuilds the checklist, so SUMMARY would need clearing by hand
+  then.
+- **Death record** (MCCD Part I / II, manner, pregnancy, autopsy, summary): DRAFT (emr.write) → SUBMITTED (emr.sign;
+  time of death between admission and now, cause (a), summary) → APPROVED by someone else with the new
+  `emr.death.approve` (ADMIN, HOD; 403 SAME_PERSON; CHECK in the database) or returned to draft with a reason. It does
+  not block the IPD EXPIRED discharge (open question); the PDF prints only once approved.
+- **NEWS2** (RCP 2017, SpO2 scale 1) is stored when every parameter is present (°F converted to °C); the ward list
+  shows the latest score, when vitals are next due, MAR doses due now / overdue, open tasks and the latest Morse /
+  Braden levels.
