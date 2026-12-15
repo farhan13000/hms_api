@@ -208,4 +208,52 @@ describe('OpenAPI', () => {
     const wrong = expected.filter(([path, method, id]) => doc.paths[path]?.[method]?.operationId !== id);
     expect(wrong).toEqual([]);
   });
+
+  it('lists the A11 IPD endpoints', async () => {
+    const doc = bodyOf<Doc>(await request(app).get('/api/v1/openapi.json'));
+    const expected: [string, string, string][] = [
+      ['/ipd/wards', 'get', 'listIpdWards'],
+      ['/ipd/wards', 'post', 'createIpdWard'],
+      ['/ipd/wards/{id}', 'patch', 'updateIpdWard'],
+      ['/ipd/rooms', 'get', 'listIpdRooms'],
+      ['/ipd/rooms', 'post', 'createIpdRoom'],
+      ['/ipd/rooms/{id}', 'patch', 'updateIpdRoom'],
+      ['/ipd/beds', 'get', 'listIpdBeds'],
+      ['/ipd/beds', 'post', 'createIpdBed'],
+      ['/ipd/beds/{id}', 'patch', 'updateIpdBed'],
+      ['/ipd/beds/{id}/status', 'patch', 'setIpdBedStatus'],
+      ['/ipd/beds/board', 'get', 'getIpdBedBoard'],
+      ['/ipd/admission-requests', 'post', 'createIpdAdmissionRequest'],
+      ['/ipd/admission-requests', 'get', 'listIpdAdmissionRequests'],
+      ['/ipd/admission-requests/{id}', 'get', 'getIpdAdmissionRequest'],
+      ['/ipd/admission-requests/{id}/bed-suggestions', 'get', 'suggestIpdBeds'],
+      ['/ipd/admission-requests/{id}/reserve', 'post', 'reserveIpdBed'],
+      ['/ipd/admission-requests/{id}/cancel', 'post', 'cancelIpdAdmissionRequest'],
+      ['/ipd/admissions', 'post', 'admitIpdPatient'],
+      ['/ipd/admissions', 'get', 'listIpdAdmissions'],
+      ['/ipd/admissions/{id}', 'get', 'getIpdAdmission'],
+      ['/ipd/admissions/{id}', 'patch', 'updateIpdAdmission'],
+      ['/ipd/admissions/{id}/cancel', 'post', 'cancelIpdAdmission'],
+      ['/ipd/admissions/{id}/documents', 'post', 'uploadIpdDocument'],
+      ['/ipd/admissions/{id}/transfers', 'post', 'requestIpdTransfer'],
+      ['/ipd/transfers', 'get', 'listIpdTransfers'],
+      ['/ipd/transfers/{id}/accept', 'post', 'acceptIpdTransfer'],
+      ['/ipd/transfers/{id}/complete', 'post', 'completeIpdTransfer'],
+      ['/ipd/transfers/{id}/cancel', 'post', 'cancelIpdTransfer'],
+      ['/ipd/admissions/{id}/change-doctor', 'post', 'changeIpdDoctor'],
+      ['/ipd/admissions/{id}/temporary-absence', 'post', 'startIpdTempAbsence'],
+      ['/ipd/admissions/{id}/return', 'post', 'endIpdTempAbsence'],
+      ['/ipd/admissions/{id}/passes', 'post', 'issueIpdPass'],
+      ['/ipd/passes/{id}/revoke', 'post', 'revokeIpdPass'],
+      ['/ipd/passes/scan', 'post', 'scanIpdPass'],
+      ['/ipd/gate-log', 'get', 'listIpdGateLog'],
+      ['/ipd/admissions/{id}/discharge-advice', 'post', 'adviseIpdDischarge'],
+      ['/ipd/admissions/{id}/discharge-advice/cancel', 'post', 'cancelIpdDischargeAdvice'],
+      ['/ipd/admissions/{id}/clearances/{item}', 'post', 'clearIpdDischargeItem'],
+      ['/ipd/discharges', 'get', 'listIpdDischarges'],
+      ['/ipd/admissions/{id}/discharge', 'post', 'dischargeIpdPatient'],
+    ];
+    const wrong = expected.filter(([path, method, id]) => doc.paths[path]?.[method]?.operationId !== id);
+    expect(wrong).toEqual([]);
+  });
 });
