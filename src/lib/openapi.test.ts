@@ -256,4 +256,56 @@ describe('OpenAPI', () => {
     const wrong = expected.filter(([path, method, id]) => doc.paths[path]?.[method]?.operationId !== id);
     expect(wrong).toEqual([]);
   });
+
+  it('lists the A12 inpatient EMR and nursing endpoints', async () => {
+    const doc = bodyOf<Doc>(await request(app).get('/api/v1/openapi.json'));
+    const adm = '/emr/admissions/{admissionId}';
+    const nur = '/nursing/admissions/{admissionId}';
+    const expected: [string, string, string][] = [
+      [`${adm}/orders`, 'post', 'createEmrOrder'],
+      [`${adm}/orders`, 'get', 'listEmrOrders'],
+      ['/emr/orders/{id}/stop', 'post', 'stopEmrOrder'],
+      ['/emr/orders/{id}/complete', 'post', 'completeEmrOrder'],
+      [`${adm}/notes`, 'post', 'createEmrIpNote'],
+      [`${adm}/notes`, 'get', 'listEmrIpNotes'],
+      ['/emr/ip-notes/{id}', 'patch', 'updateEmrIpNote'],
+      ['/emr/ip-notes/{id}/sign', 'post', 'signEmrIpNote'],
+      ['/emr/ip-notes/{id}/addenda', 'post', 'addEmrIpNoteAddendum'],
+      [`${adm}/discharge-summary`, 'get', 'getEmrDischargeSummary'],
+      [`${adm}/discharge-summary`, 'post', 'startEmrDischargeSummary'],
+      [`${adm}/discharge-summary`, 'put', 'saveEmrDischargeSummary'],
+      [`${adm}/discharge-summary/sign`, 'post', 'signEmrDischargeSummary'],
+      [`${adm}/discharge-summary/addenda`, 'post', 'addEmrDischargeSummaryAddendum'],
+      [`${adm}/discharge-summary/pdf`, 'get', 'emrDischargeSummaryPdf'],
+      [`${adm}/death-record`, 'get', 'getEmrDeathRecord'],
+      [`${adm}/death-record`, 'put', 'saveEmrDeathRecord'],
+      [`${adm}/death-record/submit`, 'post', 'submitEmrDeathRecord'],
+      [`${adm}/death-record/approve`, 'post', 'approveEmrDeathRecord'],
+      [`${adm}/death-record/return`, 'post', 'returnEmrDeathRecord'],
+      [`${adm}/death-record/pdf`, 'get', 'emrDeathRecordPdf'],
+      ['/nursing/ward', 'get', 'nursingWardOverview'],
+      [`${nur}/vitals`, 'post', 'recordNursingVitals'],
+      [`${nur}/vitals`, 'get', 'nursingVitalsChart'],
+      [`${nur}/assessment`, 'get', 'getNursingAssessment'],
+      [`${nur}/assessment`, 'put', 'saveNursingAssessment'],
+      [`${nur}/risk-scores`, 'post', 'recordNursingRiskScore'],
+      [`${nur}/risk-scores`, 'get', 'listNursingRiskScores'],
+      [`${nur}/io`, 'post', 'recordNursingIo'],
+      [`${nur}/io`, 'get', 'nursingIoChart'],
+      [`${nur}/notes`, 'post', 'createNursingNote'],
+      [`${nur}/notes`, 'get', 'listNursingNotes'],
+      [`${nur}/handovers`, 'post', 'createNursingHandover'],
+      [`${nur}/handovers`, 'get', 'listNursingHandovers'],
+      [`${nur}/tasks`, 'post', 'createNursingTask'],
+      [`${nur}/tasks`, 'get', 'listNursingTasks'],
+      ['/nursing/tasks/{id}/done', 'post', 'completeNursingTask'],
+      ['/nursing/tasks/{id}/cancel', 'post', 'cancelNursingTask'],
+      [`${nur}/mar`, 'get', 'nursingMar'],
+      ['/nursing/mar/{id}/administer', 'post', 'administerNursingDose'],
+      ['/nursing/mar/{id}/not-given', 'post', 'notGivenNursingDose'],
+      [`${nur}/mar/prn`, 'post', 'giveNursingPrnDose'],
+    ];
+    const wrong = expected.filter(([path, method, id]) => doc.paths[path]?.[method]?.operationId !== id);
+    expect(wrong).toEqual([]);
+  });
 });
