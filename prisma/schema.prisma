@@ -1531,3 +1531,489 @@ model EmrTemplate {
   @@index([ownerId, type, isActive])
   @@map("emr_templates")
 }
+
+// =================================================================================================================
+// IPD: wards, rooms, beds, admissions, transfers, passes, discharge (A11, spec M03)
+// =================================================================================================================
+
+enum IpdWardType {
+  GENERAL
+  SEMI_PRIVATE
+  PRIVATE
+  ICU
+  NICU
+  HDU
+  ER
+  DAYCARE
+}
+
+enum IpdGenderRule {
+  MALE
+  FEMALE
+  MIXED
+  PAEDIATRIC
+}
+
+enum IpdBedCategory {
+  GENERAL
+  SEMI_PRIVATE
+  PRIVATE
+  DELUXE
+  SUITE
+  ICU
+  HDU
+  NICU
+  ISOLATION
+  DAYCARE
+}
+
+enum IpdBedStatus {
+  AVAILABLE
+  RESERVED
+  OCCUPIED
+  CLEANING
+  BLOCKED
+  TEMP_ABSENT
+}
+
+enum IpdCleaningType {
+  NORMAL
+  TERMINAL
+}
+
+enum IpdRequestSource {
+  OPD
+  ER
+  OT
+  DIRECT
+  TRANSFER_IN
+  DAYCARE
+}
+
+enum IpdPriority {
+  EMERGENCY
+  URGENT
+  ELECTIVE
+}
+
+enum IpdRequestStatus {
+  WAITING
+  RESERVED
+  ADMITTED
+  CANCELLED
+}
+
+enum IpdReservationStatus {
+  ACTIVE
+  USED
+  EXPIRED
+  CANCELLED
+}
+
+enum IpdPayer {
+  CASH
+  TPA
+  SCHEME
+  CORPORATE
+}
+
+enum IpdAdmissionStatus {
+  ADMITTED
+  DISCHARGE_ADVISED
+  DISCHARGED
+  CANCELLED
+}
+
+enum IpdDischargeType {
+  NORMAL
+  LAMA
+  DAMA
+  REFERRED
+  ABSCONDED
+  EXPIRED
+}
+
+enum IpdAssignmentReason {
+  ADMIT
+  TRANSFER
+  UPGRADE
+  DOWNGRADE
+}
+
+enum IpdTransferType {
+  BED
+  WARD
+  STEP_UP
+  STEP_DOWN
+  UPGRADE
+  DOWNGRADE
+}
+
+enum IpdTransferUrgency {
+  IMMEDIATE
+  TODAY
+}
+
+enum IpdTransferStatus {
+  REQUESTED
+  ACCEPTED
+  COMPLETED
+  CANCELLED
+}
+
+enum IpdPassType {
+  ATTENDANT
+  VISITOR
+}
+
+enum IpdPassStatus {
+  ACTIVE
+  REVOKED
+  EXPIRED
+}
+
+enum IpdGateDirection {
+  IN
+  OUT
+}
+
+enum IpdChecklistItem {
+  SUMMARY
+  NURSING
+  PHARMACY
+  REPORTS
+  BILLING
+  TPA
+}
+
+enum IpdChecklistStatus {
+  PENDING
+  DONE
+  NA
+}
+
+enum IpdDocumentKind {
+  GENERAL_CONSENT
+  FINANCIAL_CONSENT
+  PHOTO_ID
+  UPGRADE_CONSENT
+  LAMA_FORM
+  DAMA_FORM
+  REFERRAL_LETTER
+  OTHER
+}
+
+model IpdWard {
+  id                 String        @id @default(uuid(7)) @db.Uuid
+  /// short code printed on bed labels, e.g. 4B, MICU
+  code               String        @unique
+  name               String
+  block              String?
+  floor              String?
+  /// the specialty that mostly uses this ward (bed suggestion scores it)
+  departmentId       String?       @map("department_id") @db.Uuid
+  type               IpdWardType
+  genderRule         IpdGenderRule @default(MIXED) @map("gender_rule")
+  /// a transfer into this ward waits for the ward's acceptance (ICU, specialty wards)
+  acceptanceRequired Boolean       @default(false) @map("acceptance_required")
+  isActive           Boolean       @default(true) @map("is_active")
+  createdAt          DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+  rooms              IpdRoom[]
+  beds               IpdBed[]
+
+  @@index([block, floor])
+  @@map("ipd_wards")
+}
+
+model IpdRoom {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  wardId    String   @map("ward_id") @db.Uuid
+  ward      IpdWard  @relation(fields: [wardId], references: [id], onDelete: Restrict)
+  code      String
+  name      String?
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  beds      IpdBed[]
+
+  @@unique([wardId, code])
+  @@map("ipd_rooms")
+}
+
+model IpdBed {
+  id                 String           @id @default(uuid(7)) @db.Uuid
+  /// matches the label on the bed, e.g. 4B-12, MICU-06, V-4B-01 (virtual)
+  code               String           @unique
+  wardId             String           @map("ward_id") @db.Uuid
+  ward               IpdWard          @relation(fields: [wardId], references: [id], onDelete: Restrict)
+  roomId             String?          @map("room_id") @db.Uuid
+  room               IpdRoom?         @relation(fields: [roomId], references: [id], onDelete: Restrict)
+  category           IpdBedCategory
+  /// billing charges bed rent by this class (A14)
+  tariffClass        String           @map("tariff_class")
+  /// O2, SUCTION, MONITOR, VENT_POINT
+  equipment          String[]         @default([])
+  isolationCapable   Boolean          @default(false) @map("isolation_capable")
+  /// an extra / corridor bed for a surge; reported separately
+  isVirtual          Boolean          @default(false) @map("is_virtual")
+  status             IpdBedStatus     @default(AVAILABLE)
+  statusSince        DateTime         @default(now()) @map("status_since") @db.Timestamptz(3)
+  /// the admission in this bed (OCCUPIED / TEMP_ABSENT): one bed, one patient
+  currentAdmissionId String?          @unique @map("current_admission_id") @db.Uuid
+  blockReason        String?          @map("block_reason")
+  /// CLEANING: how and since when (turnaround = vacated → ready)
+  cleaningType       IpdCleaningType? @map("cleaning_type")
+  vacatedAt          DateTime?        @map("vacated_at") @db.Timestamptz(3)
+  cleaningStartedAt  DateTime?        @map("cleaning_started_at") @db.Timestamptz(3)
+  /// false = retired from use (kept for history)
+  isActive           Boolean          @default(true) @map("is_active")
+  createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([wardId, status])
+  @@index([category, status])
+  @@map("ipd_beds")
+}
+
+/// Every bed status change (append-only): turnaround reports and "who blocked this bed".
+model IpdBedStatusLog {
+  id          String        @id @default(uuid(7)) @db.Uuid
+  bedId       String        @map("bed_id") @db.Uuid
+  fromStatus  IpdBedStatus? @map("from_status")
+  toStatus    IpdBedStatus  @map("to_status")
+  reason      String?
+  admissionId String?       @map("admission_id") @db.Uuid
+  byId        String?       @map("by_id") @db.Uuid
+  at          DateTime      @default(now()) @db.Timestamptz(3)
+
+  @@index([bedId, at])
+  @@map("ipd_bed_status_log")
+}
+
+model IpdAdmissionRequest {
+  id               String              @id @default(uuid(7)) @db.Uuid
+  patientId        String              @map("patient_id") @db.Uuid
+  source           IpdRequestSource
+  /// OPD: the visit id
+  sourceRef        String?             @map("source_ref") @db.Uuid
+  doctorId         String              @map("doctor_id") @db.Uuid
+  departmentId     String              @map("department_id") @db.Uuid
+  bedCategory      IpdBedCategory      @map("bed_category")
+  /// ISOLATION, O2, MONITOR, SUCTION, VENT_POINT, NEAR_ICU, PAEDS
+  needs            String[]            @default([])
+  priority         IpdPriority
+  plannedAt        DateTime?           @map("planned_at") @db.Timestamptz(3)
+  expectedStayDays Int?                @map("expected_stay_days")
+  estimate         BigInt?             @map("estimate_paise")
+  /// deposit the desk should ask for (collected in billing from A14)
+  deposit          BigInt?             @map("deposit_paise")
+  clinicalNote     String              @default("") @map("clinical_note")
+  status           IpdRequestStatus    @default(WAITING)
+  cancelReason     String?             @map("cancel_reason")
+  requestedById    String              @map("requested_by_id") @db.Uuid
+  createdAt        DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+  admission        IpdAdmission?
+  reservations     IpdBedReservation[]
+
+  /// one open request per patient
+  @@unique([patientId], map: "ipd_admission_requests_patient_open_key", where: raw("status = ANY (ARRAY['WAITING'::\"IpdRequestStatus\", 'RESERVED'::\"IpdRequestStatus\"])"))
+  @@index([status, priority])
+  @@map("ipd_admission_requests")
+}
+
+/// A bed held for an admission request or for a transfer, until hold_until.
+model IpdBedReservation {
+  id          String               @id @default(uuid(7)) @db.Uuid
+  bedId       String               @map("bed_id") @db.Uuid
+  requestId   String?              @map("request_id") @db.Uuid
+  request     IpdAdmissionRequest? @relation(fields: [requestId], references: [id], onDelete: Restrict)
+  transferId  String?              @map("transfer_id") @db.Uuid
+  holdUntil   DateTime             @map("hold_until") @db.Timestamptz(3)
+  status      IpdReservationStatus @default(ACTIVE)
+  createdById String               @map("created_by_id") @db.Uuid
+  createdAt   DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  endedAt     DateTime?            @map("ended_at") @db.Timestamptz(3)
+
+  @@unique([bedId], map: "ipd_bed_reservations_bed_active_key", where: raw("status = 'ACTIVE'::\"IpdReservationStatus\""))
+  @@index([status, holdUntil])
+  @@index([requestId])
+  @@index([transferId])
+  @@map("ipd_bed_reservations")
+}
+
+/// The IP episode.
+model IpdAdmission {
+  id                    String               @id @default(uuid(7)) @db.Uuid
+  ipNo                  String               @unique @map("ip_no")
+  patientId             String               @map("patient_id") @db.Uuid
+  requestId             String?              @unique @map("request_id") @db.Uuid
+  request               IpdAdmissionRequest? @relation(fields: [requestId], references: [id], onDelete: Restrict)
+  source                IpdRequestSource
+  sourceRef             String?              @map("source_ref") @db.Uuid
+  priority              IpdPriority
+  doctorId              String               @map("doctor_id") @db.Uuid
+  departmentId          String               @map("department_id") @db.Uuid
+  admittedAt            DateTime             @default(now()) @map("admitted_at") @db.Timestamptz(3)
+  admittedById          String               @map("admitted_by_id") @db.Uuid
+  currentBedId          String?              @map("current_bed_id") @db.Uuid
+  payer                 IpdPayer
+  preauthRef            String?              @map("preauth_ref")
+  /// medico-legal case, copied from the patient's registration
+  mlc                   Boolean              @default(false)
+  needs                 String[]             @default([])
+  provisionalDiagnosis  String               @default("") @map("provisional_diagnosis")
+  expectedDischargeDate DateTime?            @map("expected_discharge_date") @db.Date
+  estimate              BigInt?              @map("estimate_paise")
+  deposit               BigInt?              @map("deposit_paise")
+  /// the ward's gender rule was overridden at admission (who and why are in the audit row)
+  genderOverrideReason  String?              @map("gender_override_reason")
+  status                IpdAdmissionStatus   @default(ADMITTED)
+  dischargeAdvisedAt    DateTime?            @map("discharge_advised_at") @db.Timestamptz(3)
+  dischargeAdvisedById  String?              @map("discharge_advised_by_id") @db.Uuid
+  dischargePlannedAt    DateTime?            @map("discharge_planned_at") @db.Timestamptz(3)
+  dischargeType         IpdDischargeType?    @map("discharge_type")
+  dischargedAt          DateTime?            @map("discharged_at") @db.Timestamptz(3)
+  dischargedById        String?              @map("discharged_by_id") @db.Uuid
+  /// LAMA / DAMA witness, referred-to hospital, cause of death, absconding details …
+  dischargeDetails      Json?                @map("discharge_details")
+  cancelReason          String?              @map("cancel_reason")
+  createdAt             DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+  assignments           IpdBedAssignment[]
+  transfers             IpdTransfer[]
+  passes                IpdAttendantPass[]
+  checklist             IpdDischargeItem[]
+  documents             IpdDocument[]
+
+  /// one active admission per patient
+  @@unique([patientId], map: "ipd_admissions_patient_active_key", where: raw("status = ANY (ARRAY['ADMITTED'::\"IpdAdmissionStatus\", 'DISCHARGE_ADVISED'::\"IpdAdmissionStatus\"])"))
+  @@index([status, expectedDischargeDate])
+  @@index([patientId, admittedAt])
+  @@map("ipd_admissions")
+}
+
+/// The bed timeline: which bed, from when to when (to_at null = now). Billing charges bed rent from it (A14).
+model IpdBedAssignment {
+  id          String              @id @default(uuid(7)) @db.Uuid
+  admissionId String              @map("admission_id") @db.Uuid
+  admission   IpdAdmission        @relation(fields: [admissionId], references: [id], onDelete: Restrict)
+  bedId       String              @map("bed_id") @db.Uuid
+  category    IpdBedCategory
+  tariffClass String              @map("tariff_class")
+  reason      IpdAssignmentReason
+  fromAt      DateTime            @default(now()) @map("from_at") @db.Timestamptz(3)
+  toAt        DateTime?           @map("to_at") @db.Timestamptz(3)
+
+  /// a bed holds one current assignment, and an admission one current bed
+  @@unique([bedId], map: "ipd_bed_assignments_bed_open_key", where: raw("to_at IS NULL"))
+  @@unique([admissionId], map: "ipd_bed_assignments_admission_open_key", where: raw("to_at IS NULL"))
+  @@index([admissionId, fromAt])
+  @@map("ipd_bed_assignments")
+}
+
+model IpdTransfer {
+  id                   String             @id @default(uuid(7)) @db.Uuid
+  transferNo           String             @unique @map("transfer_no")
+  admissionId          String             @map("admission_id") @db.Uuid
+  admission            IpdAdmission       @relation(fields: [admissionId], references: [id], onDelete: Restrict)
+  type                 IpdTransferType
+  urgency              IpdTransferUrgency
+  reason               String
+  fromBedId            String             @map("from_bed_id") @db.Uuid
+  toWardId             String             @map("to_ward_id") @db.Uuid
+  toBedId              String?            @map("to_bed_id") @db.Uuid
+  status               IpdTransferStatus  @default(REQUESTED)
+  requestedById        String             @map("requested_by_id") @db.Uuid
+  requestedAt          DateTime           @default(now()) @map("requested_at") @db.Timestamptz(3)
+  acceptedById         String?            @map("accepted_by_id") @db.Uuid
+  acceptedAt           DateTime?          @map("accepted_at") @db.Timestamptz(3)
+  /// completed without the target's acceptance (MS override)
+  acceptOverrideReason String?            @map("accept_override_reason")
+  /// SBAR, pending meds, lines / drains, belongings, reports: all ticked at completion
+  handover             Json?
+  completedById        String?            @map("completed_by_id") @db.Uuid
+  completedAt          DateTime?          @map("completed_at") @db.Timestamptz(3)
+  cancelReason         String?            @map("cancel_reason")
+  createdAt            DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  /// one open transfer per admission
+  @@unique([admissionId], map: "ipd_transfers_admission_open_key", where: raw("status = ANY (ARRAY['REQUESTED'::\"IpdTransferStatus\", 'ACCEPTED'::\"IpdTransferStatus\"])"))
+  @@index([status, toWardId])
+  @@index([admissionId, requestedAt])
+  @@map("ipd_transfers")
+}
+
+model IpdAttendantPass {
+  id            String        @id @default(uuid(7)) @db.Uuid
+  /// PASS-<IP>-<n>
+  passNo        String        @unique @map("pass_no")
+  admissionId   String        @map("admission_id") @db.Uuid
+  admission     IpdAdmission  @relation(fields: [admissionId], references: [id], onDelete: Restrict)
+  type          IpdPassType
+  name          String
+  relation      String
+  mobile        String
+  status        IpdPassStatus @default(ACTIVE)
+  validFrom     DateTime      @default(now()) @map("valid_from") @db.Timestamptz(3)
+  /// null = until discharge (attendant); a visitor pass ends the same day
+  validTo       DateTime?     @map("valid_to") @db.Timestamptz(3)
+  issuedById    String        @map("issued_by_id") @db.Uuid
+  revokedReason String?       @map("revoked_reason")
+  revokedAt     DateTime?     @map("revoked_at") @db.Timestamptz(3)
+  createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([admissionId, status])
+  @@map("ipd_attendant_passes")
+}
+
+/// Gate scans of passes (the basic visitor log), refused ones too. Append-only.
+model IpdGateLog {
+  id          String           @id @default(uuid(7)) @db.Uuid
+  passId      String?          @map("pass_id") @db.Uuid
+  admissionId String?          @map("admission_id") @db.Uuid
+  direction   IpdGateDirection
+  allowed     Boolean
+  /// why a scan was refused (code), e.g. OUTSIDE_VISITING_HOURS
+  refusal     String?
+  byId        String           @map("by_id") @db.Uuid
+  at          DateTime         @default(now()) @db.Timestamptz(3)
+
+  @@index([admissionId, at])
+  @@index([passId, at])
+  @@map("ipd_gate_log")
+}
+
+model IpdDischargeItem {
+  admissionId String             @map("admission_id") @db.Uuid
+  admission   IpdAdmission       @relation(fields: [admissionId], references: [id], onDelete: Restrict)
+  item        IpdChecklistItem
+  mandatory   Boolean
+  status      IpdChecklistStatus @default(PENDING)
+  note        String?
+  doneById    String?            @map("done_by_id") @db.Uuid
+  doneAt      DateTime?          @map("done_at") @db.Timestamptz(3)
+  createdAt   DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@id([admissionId, item])
+  @@map("ipd_discharge_items")
+}
+
+/// Signed consents and discharge forms (scanned PDF / photo in lib/storage).
+model IpdDocument {
+  id           String          @id @default(uuid(7)) @db.Uuid
+  admissionId  String          @map("admission_id") @db.Uuid
+  admission    IpdAdmission    @relation(fields: [admissionId], references: [id], onDelete: Restrict)
+  kind         IpdDocumentKind
+  fileKey      String          @map("file_key")
+  contentType  String          @map("content_type")
+  size         Int
+  uploadedById String          @map("uploaded_by_id") @db.Uuid
+  createdAt    DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([admissionId, kind])
+  @@map("ipd_documents")
+}
