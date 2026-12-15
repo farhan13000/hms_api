@@ -40,6 +40,12 @@ const person = (names: Map<string, string>, id: string) => ({ id, name: names.ge
 const personOrNull = (names: Map<string, string>, id: string | null) => (id ? person(names, id) : null);
 
 const invalidState = (detail: string) => conflict('INVALID_STATE', detail);
+/**
+ * Placing or stopping a medication order writes up to a month of MAR doses in one transaction, and signing a visit
+ * note or the summary also writes to billing / the IPD checklist: on a slow database link that can pass Prisma's
+ * default 10 s, so these transactions get 30 s (stock uses 60 s for the same reason).
+ */
+const IP_TX = { maxWait: 10_000, timeout: 30_000 } as const;
 
 /** The admission, which must be running (ADMITTED / DISCHARGE_ADVISED) to record on it. */
 async function activeAdmission(id: string, db: Tx = prisma): Promise<AdmissionForEmr> {
@@ -206,6 +212,7 @@ export async function createOrder(
     title = input.title;
   }
 
+  const slotTimes = await getAppSetting('nursing.marSlotTimes');
   const { row, scheduled } = await prisma.$transaction(async (tx) => {
     const orderNo = await next(tx, 'ORDER');
     const created = await tx.emrOrder.create({
@@ -231,10 +238,10 @@ export async function createOrder(
       },
       include: orderInclude,
     });
-    const doses = created.medication ? await scheduleDoses(tx, marOrder(created)) : 0;
+    const doses = created.medication ? await scheduleDoses(tx, marOrder(created), slotTimes) : 0;
     await audit(tx, { ...meta, action: 'create', entity: 'emr_order', entityId: created.id, after: created });
     return { row: created, scheduled: doses };
-  });
+  }, IP_TX);
   return toOrder(row, await orderNames([row]), scheduled);
 }
 
@@ -315,7 +322,7 @@ export async function stopOrder(id: string, input: In<typeof S.StopOrder>, actor
       after: { status: after.status, reason: input.reason, dosesCancelled: cancelled },
     });
     return after;
-  });
+  }, IP_TX);
   return toOrder(row, await orderNames([row]));
 }
 
@@ -339,7 +346,7 @@ export async function completeOrder(id: string, meta: Meta) {
       after: { status: after.status, dosesCancelled: cancelled },
     });
     return after;
-  });
+  }, IP_TX);
   return toOrder(row, await orderNames([row]));
 }
 
@@ -721,7 +728,7 @@ export async function signIpNote(id: string, meta: Meta) {
         );
       }
     }
-  });
+  }, IP_TX);
   return oneIpNote(id);
 }
 
@@ -966,7 +973,7 @@ export async function signDischargeSummary(admissionId: string, actor: Actor, me
       after,
     });
     await markSummaryItemDone(tx, admissionId, meta);
-  });
+  }, IP_TX);
   return getDischargeSummary(admissionId);
 }
 

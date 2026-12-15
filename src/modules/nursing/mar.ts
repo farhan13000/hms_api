@@ -4,7 +4,7 @@
 import { Prisma } from '../../generated/prisma/client.js';
 import { prisma, type Tx } from '../../lib/prisma.js';
 import { getAppSetting } from '../settings/service.js';
-import { marSchedule, parseOrderFrequency, scheduleWindow } from './rules.js';
+import { marSchedule, parseOrderFrequency, scheduleWindow, type SlotTimes } from './rules.js';
 
 /** What the MAR needs to know about a medication order. */
 export type MarOrder = {
@@ -21,12 +21,17 @@ export type MarOrder = {
 
 /**
  * Creates the planned doses of the order that are not there yet, up to its schedule window as of `now`
- * (unique (order, time) makes a repeat harmless). Returns how many were added.
+ * (unique (order, time) makes a repeat harmless). Returns how many were added. The caller reads the slot times
+ * (setting nursing.marSlotTimes) before its transaction, so the transaction stays short.
  */
-export async function scheduleDoses(tx: Tx, order: MarOrder, now: Date = new Date()): Promise<number> {
+export async function scheduleDoses(
+  tx: Tx,
+  order: MarOrder,
+  slotTimes: SlotTimes,
+  now: Date = new Date(),
+): Promise<number> {
   const freq = parseOrderFrequency(order.prn ? 'SOS' : order.frequency);
   if (!freq || freq.kind === 'PRN') return 0;
-  const slotTimes = await getAppSetting('nursing.marSlotTimes');
   const window = scheduleWindow(order, now);
   const planned = marSchedule(freq, order.dose, window, slotTimes, order.startAt);
   if (!planned.length) return 0;
@@ -45,9 +50,10 @@ export async function scheduleDoses(tx: Tx, order: MarOrder, now: Date = new Dat
 
 /** Tops up the schedule of running orders (the MAR is read); outside any caller's transaction. */
 export async function topUpDoses(orders: readonly MarOrder[], now: Date = new Date()): Promise<number> {
+  const slotTimes = await getAppSetting('nursing.marSlotTimes');
   let added = 0;
   for (const o of orders) {
-    added += await prisma.$transaction((tx) => scheduleDoses(tx, o, now));
+    added += await prisma.$transaction((tx) => scheduleDoses(tx, o, slotTimes, now));
   }
   return added;
 }
