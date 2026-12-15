@@ -214,3 +214,21 @@ sessionExpiresAt }` and sets the refresh cookie `hms_rt` (httpOnly, SameSite=Lax
 - **Templates** (`emr.write`, each user's own): `GET / POST /emr/templates`, `PATCH /emr/templates/:id`.
 - `emr.sign.any` and the PRESCRIPTION number series need `pnpm db:seed` once. Allergy groups for the warning: setting
   `emr.allergyClasses`. Spec coverage: `docs/checklists/M04.md`.
+
+## IPD admission & beds (A11)
+
+- **Masters** (`ipd.master.manage`): `/ipd/wards`, `/ipd/rooms`, `/ipd/beds` (GET / POST, PATCH `/:id`; retire with
+  `isActive: false`). Bed status: `PATCH /ipd/beds/:id/status` `{action: BLOCK | UNBLOCK | START_CLEANING | READY}`.
+- **Bed board**: `GET /ipd/beds/board?block=&wardId=&category=&status=` (beds with occupant / reservation, per-category
+  summary, waitlist counts, overdue flags).
+- **Requests**: `POST / GET /ipd/admission-requests` (waitlist order), `GET …/:id/bed-suggestions`, `POST …/:id/reserve`,
+  `POST …/:id/cancel`.
+- **Admission**: `POST /ipd/admissions` (IP number, bed), `GET /ipd/admissions`, `GET / PATCH /ipd/admissions/:id`,
+  `POST …/:id/cancel`, `POST …/:id/change-doctor`, `POST …/:id/documents?kind=` (raw PDF / JPEG / PNG).
+- **Transfers**: `POST /ipd/admissions/:id/transfers`, `GET /ipd/transfers`, `POST /ipd/transfers/:id/accept | complete
+| cancel`; temporary absence `POST /ipd/admissions/:id/temporary-absence` and `…/return`.
+- **Passes**: `POST /ipd/admissions/:id/passes`, `POST /ipd/passes/:id/revoke`, `POST /ipd/passes/scan`, `GET /ipd/gate-log`.
+- **Discharge**: `POST /ipd/admissions/:id/discharge-advice` (+ `/cancel`), `POST …/clearances/:item`,
+  `GET /ipd/discharges` (cockpit), `POST …/discharge`.
+- The new permissions and the ADMISSION / TRANSFER number series need `pnpm db:seed` once. Settings: `ipd.*`. Spec
+  coverage: `docs/checklists/M03.md`.

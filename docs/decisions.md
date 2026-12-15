@@ -327,3 +327,59 @@ Also decided while building (no spec conflict):
   generic, form, strength and schedule (no stock balances or prices). Doctors still cannot open the stock screens.
 - **Paper size**: `GET /emr/prescriptions/:id/pdf?size=A5|A4` (default A5). A4 uses the same layout with wider dose /
   timing columns and 10.5 pt text.
+
+## 2026-12-15 · IPD admission & beds (A11)
+
+- **Block and floor are ward fields**, not their own tables: a ward sits in one block / floor, and the board filters by
+  block. A scope tree can come later without changing the API shape much.
+- **Bed state machine** (`rules.BED_TRANSITIONS`): AVAILABLE → RESERVED / OCCUPIED / BLOCKED; RESERVED → AVAILABLE /
+  OCCUPIED; OCCUPIED → CLEANING / TEMP_ABSENT; TEMP_ABSENT → OCCUPIED / CLEANING; CLEANING → AVAILABLE / BLOCKED;
+  BLOCKED → AVAILABLE. Anything else is 409 `INVALID_STATE` (the spec's code; the step prompt says INVALID_STATUS:
+  open question). The spec's DISCHARGE_PENDING and VACATED are folded in: "discharge advised" is the admission's status,
+  and a vacated bed is CLEANING with `cleaning_started_at` empty until housekeeping starts.
+- **No double allocation**, three layers: (1) every bed change locks the bed row (`SELECT … FOR UPDATE`) and request /
+  admission / transfer rows are locked before beds, always in that order; (2) partial unique indexes: one current
+  patient per bed (`current_admission_id` unique, one open `ipd_bed_assignments` row per bed and per admission), one
+  active admission per patient, one open request per patient, one active reservation per bed, one open transfer per
+  admission; (3) CHECK `(status IN ('OCCUPIED','TEMP_ABSENT')) = (current_admission_id IS NOT NULL)`. A unique
+  violation becomes 409 BED_NOT_AVAILABLE / ACTIVE_ADMISSION_EXISTS / TRANSFER_OPEN.
+- **BED_NOT_AVAILABLE carries `suggestions`** (`[{bedId, code}]`, best first), a new optional member of the Problem
+  schema, as the spec's example shows.
+- **Reservations expire lazily** (serverless-safe, no timer): the board, the waitlist, suggestions, reserve, admit and
+  transfer calls first release reservations whose `hold_until` has passed (each in its own short transaction, audited
+  with no actor). The hold is `ipd.reservationHoldHours` after the planned time, or after now.
+- **Deposit is not collected in A11** (agreed at the plan): the request and admission record the deposit to ask for
+  and the estimate; collection with the IP account is billing's job in A14. An emergency is never held for it (BR-03).
+- **Waitlist order**: EMERGENCY > URGENT > ELECTIVE, then the longest wait (a bonus capped below one priority step, so a
+  wait never lifts a request over a higher priority). ER boarding and ICU step-down as their own levels come later.
+- **Gender rule**: ward MALE / FEMALE compares with the patient's M / F; OTHER / UNKNOWN need the override for a
+  single-gender ward; PAEDIATRIC takes up to `ipd.paediatricMaxAgeYears`. Override = `genderOverrideReason` +
+  `ipd.gender.override`, stored on the admission and flagged in the admit audit row.
+- **Roles** (defaults): RECEPTIONIST admits, raises requests, issues passes. DOCTOR raises requests, advises discharge,
+  changes EDD, requests / accepts transfers, clears items. WARD_SISTER also admits (bed allocation on the ward, needed
+  for her gender override), transfers, accepts, manages beds and cleaning, clears items, discharges, issues passes,
+  overrides the gender rule. BILLING_EXECUTIVE / INSURANCE_DESK / PHARMACIST clear items (pharmacist also `ipd.view`).
+  `ipd.transfer.override` and `ipd.master.manage` are ADMIN only.
+- **Numbers**: `IP/2026-27/000001` and `TRF/2026-27/000001` (lib/numbering per-FY series; the spec shows
+  `IP-26-018442` / `TRF-YYMMDD-SEQ4`: open question). Passes are `PASS-<IP no.>-<n>`, numbered under the admission
+  lock.
+- **Transfers**: a ward with `acceptanceRequired` (ICU) needs ACCEPTED before completion, or `overrideReason` with
+  `ipd.transfer.override` (BR-09). Completion needs the SBAR note (≥ 10 characters) and every handover box ticked
+  (BR-10), and for an UPGRADE an `UPGRADE_CONSENT` document (BR-08). The old bed goes to CLEANING (terminal for
+  isolation), a new `ipd_bed_assignments` row starts at the completion time (billing charges from it). A doctor
+  transfer is `POST /ipd/admissions/:id/change-doctor`; its history is the audit trail.
+- **Temporary absence** keeps the bed (TEMP_ABSENT, still pointing at the admission); while away, only a transfer is refused (409
+  PATIENT_AWAY). Overdue after `ipd.tempAbsenceMaxHours` is a board flag.
+- **Passes**: the QR text is `<passId>.<HMAC>` signed with FILE_URL_SECRET under an "ipd-pass" prefix (so it can
+  never pass as a file-URL signature). A visitor pass ends at midnight IST; an attendant pass at discharge. Every
+  scan is logged (refused ones too, append-only), then refused scans answer 422 PASS_INVALID / OUTSIDE_VISITING_HOURS.
+  ICU / NICU / HDU entry (any pass) only inside `ipd.icuVisitingHours`.
+- **Discharge checklist** comes from `ipd.dischargeChecklist` when discharge is advised (TPA only for non-cash payers);
+  cancelling the advice deletes it. NA only for non-mandatory items. SUMMARY is cleared by hand until the signed
+  summary exists (A12). NORMAL / REFERRED need the advice and all mandatory items; LAMA / DAMA the form + witness;
+  EXPIRED cause and time of death (patient → DECEASED via `patient.markDeceased` in the same transaction, bed terminal
+  cleaning, no clearance wait: BR-15); ABSCONDED a note.
+- **Documents** are uploaded as the raw body (`express.raw` on the route, PDF / JPEG / PNG, 5 MB) to lib/storage under
+  `ipd/<admissionId>/<id>.<ext>`; no multipart library.
+- **For other modules**: `currentLocation(patientId)` (pharmacy, A13) and `bedTimeline(admissionId)` (billing, A14)
+  are pull functions; events / notifications come with lib/jobs later.
