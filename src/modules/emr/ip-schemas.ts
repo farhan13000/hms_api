@@ -82,12 +82,9 @@ export const CreateOrder = registry.register(
       category: z.literal('NURSING'),
       ...orderBase,
       title: Text(300).min(1),
-      code: Text(40)
-        .nullable()
-        .optional()
-        .openapi({
-          description: 'VITALS: a vitals-frequency order (with everyHours) sets when the next vitals are due',
-        }),
+      code: Text(40).nullable().optional().openapi({
+        description: 'VITALS: a vitals-frequency order (with everyHours) sets when the next vitals are due',
+      }),
       everyHours: z.number().int().min(1).max(24).nullable().optional(),
       details: z.record(z.string(), z.unknown()).nullable().optional(),
     }),
@@ -169,11 +166,9 @@ export const CreateIpNote = registry.register(
     .object({
       type: IpNoteType,
       ...noteBody,
-      doctorId: Uuid.nullable()
-        .optional()
-        .openapi({
-          description: 'Consultant visit: the visiting doctor (default: the doctor linked to the writer)',
-        }),
+      doctorId: Uuid.nullable().optional().openapi({
+        description: 'Consultant visit: the visiting doctor (default: the doctor linked to the writer)',
+      }),
     })
     .refine((v) => v.type !== 'REFERRAL' || !!v.referToDepartmentId || !!v.referToDoctorId, {
       message: 'Choose the department or doctor the patient is referred to',
