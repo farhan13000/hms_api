@@ -2133,15 +2133,37 @@ export async function admissionForEmr(id: string, db: Tx = prisma): Promise<Admi
   };
 }
 
-/** Admitted patients' admissions by id (for ward lists in nursing). */
-export async function activeAdmissionIds(q: { wardId?: string } = {}): Promise<string[]> {
+/** The running admissions (of one ward), for the nursing ward list: one query for admissions, one for beds. */
+export async function activeAdmissionsForEmr(q: { wardId?: string } = {}): Promise<AdmissionForEmr[]> {
   const where: Prisma.IpdAdmissionWhereInput = { status: { in: ACTIVE } };
   if (q.wardId) {
     const beds = await prisma.ipdBed.findMany({ where: { wardId: q.wardId }, select: { id: true } });
     where.currentBedId = { in: beds.map((b) => b.id) };
   }
-  const rows = await prisma.ipdAdmission.findMany({ where, select: { id: true }, take: 500 });
-  return rows.map((r) => r.id);
+  const rows = await prisma.ipdAdmission.findMany({ where, orderBy: { admittedAt: 'asc' }, take: 500 });
+  const beds = await prisma.ipdBed.findMany({
+    where: { id: { in: rows.flatMap((r) => (r.currentBedId ? [r.currentBedId] : [])) } },
+    include: { ward: true },
+  });
+  const bedOf = new Map(beds.map((b) => [b.id, { code: b.code, wardName: b.ward.name }]));
+  return rows
+    .map((a) => ({
+      id: a.id,
+      ipNo: a.ipNo,
+      patientId: a.patientId,
+      doctorId: a.doctorId,
+      departmentId: a.departmentId,
+      status: a.status,
+      active: true,
+      admittedAt: a.admittedAt,
+      dischargeAdvisedAt: a.dischargeAdvisedAt,
+      dischargedAt: a.dischargedAt,
+      dischargeType: a.dischargeType,
+      provisionalDiagnosis: a.provisionalDiagnosis,
+      mlc: a.mlc,
+      bed: a.currentBedId ? (bedOf.get(a.currentBedId) ?? null) : null,
+    }))
+    .sort((x, y) => (x.bed?.code ?? '').localeCompare(y.bed?.code ?? '', 'en', { numeric: true }));
 }
 
 /**

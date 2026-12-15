@@ -11,12 +11,14 @@ import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { requestId } from './middleware/requestId.js';
 import { authRouter } from './modules/auth/routes.js';
 import { billingRouter } from './modules/billing/routes.js';
+import { emrInpatientRouter } from './modules/emr/ip-routes.js';
 import { emrRouter } from './modules/emr/routes.js';
 import { filesRouter } from './modules/files/routes.js';
 import { healthRouter } from './modules/health/routes.js';
 import { ipdRouter } from './modules/ipd/routes.js';
 import { mastersRouter } from './modules/masters/routes.js';
 import { numberingRouter } from './modules/numbering/routes.js';
+import { nursingRouter } from './modules/nursing/routes.js';
 import { opdRouter } from './modules/opd/routes.js';
 import { patientRouter } from './modules/patient/routes.js';
 import { pharmacyRouter } from './modules/pharmacy/routes.js';
@@ -53,6 +55,8 @@ api.use(stockRouter);
 api.use(pharmacyRouter);
 api.use(emrRouter);
 api.use(ipdRouter);
+api.use(emrInpatientRouter);
+api.use(nursingRouter);
 
 api.get('/openapi.json', (_req, res) => {
   res.json(buildOpenApiDocument());
