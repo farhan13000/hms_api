@@ -2086,3 +2086,86 @@ export async function bedTimeline(admissionId: string) {
     })),
   };
 }
+
+// ================================================================================================================
+// For the inpatient EMR and nursing (A12): they never read ipd tables themselves.
+// ================================================================================================================
+export type AdmissionForEmr = {
+  id: string;
+  ipNo: string;
+  patientId: string;
+  doctorId: string;
+  departmentId: string;
+  status: AdmissionRow['status'];
+  /** ADMITTED or DISCHARGE_ADVISED: orders, notes, vitals and doses may be recorded */
+  active: boolean;
+  admittedAt: Date;
+  dischargeAdvisedAt: Date | null;
+  dischargedAt: Date | null;
+  dischargeType: AdmissionRow['dischargeType'];
+  provisionalDiagnosis: string;
+  mlc: boolean;
+  bed: { code: string; wardName: string } | null;
+};
+
+/** The admission an inpatient record belongs to (inside the caller's transaction when given). */
+export async function admissionForEmr(id: string, db: Tx = prisma): Promise<AdmissionForEmr> {
+  const a = await db.ipdAdmission.findUnique({ where: { id } });
+  if (!a) throw admissionNotFound();
+  const bed = a.currentBedId
+    ? await db.ipdBed.findUnique({ where: { id: a.currentBedId }, include: { ward: true } })
+    : null;
+  return {
+    id: a.id,
+    ipNo: a.ipNo,
+    patientId: a.patientId,
+    doctorId: a.doctorId,
+    departmentId: a.departmentId,
+    status: a.status,
+    active: ACTIVE.includes(a.status as 'ADMITTED'),
+    admittedAt: a.admittedAt,
+    dischargeAdvisedAt: a.dischargeAdvisedAt,
+    dischargedAt: a.dischargedAt,
+    dischargeType: a.dischargeType,
+    provisionalDiagnosis: a.provisionalDiagnosis,
+    mlc: a.mlc,
+    bed: bed ? { code: bed.code, wardName: bed.ward.name } : null,
+  };
+}
+
+/** Admitted patients' admissions by id (for ward lists in nursing). */
+export async function activeAdmissionIds(q: { wardId?: string } = {}): Promise<string[]> {
+  const where: Prisma.IpdAdmissionWhereInput = { status: { in: ACTIVE } };
+  if (q.wardId) {
+    const beds = await prisma.ipdBed.findMany({ where: { wardId: q.wardId }, select: { id: true } });
+    where.currentBedId = { in: beds.map((b) => b.id) };
+  }
+  const rows = await prisma.ipdAdmission.findMany({ where, select: { id: true }, take: 500 });
+  return rows.map((r) => r.id);
+}
+
+/**
+ * The signed discharge summary clears the SUMMARY item of the discharge checklist, inside the signer's transaction.
+ * Does nothing when the item is not on the checklist (or is already done).
+ */
+export async function markSummaryItemDone(tx: Tx, admissionId: string, meta: Meta): Promise<boolean> {
+  const a = await lockAdmission(tx, admissionId);
+  if (a.status !== 'DISCHARGE_ADVISED') return false;
+  const before = await tx.ipdDischargeItem.findUnique({
+    where: { admissionId_item: { admissionId, item: 'SUMMARY' } },
+  });
+  if (!before || before.status === 'DONE') return false;
+  await tx.ipdDischargeItem.update({
+    where: { admissionId_item: { admissionId, item: 'SUMMARY' } },
+    data: { status: 'DONE', note: 'Discharge summary signed', doneById: meta.actorId, doneAt: new Date() },
+  });
+  await audit(tx, {
+    ...meta,
+    action: 'clear',
+    entity: 'ipd_discharge_item',
+    entityId: admissionId,
+    before: { item: 'SUMMARY', status: before.status },
+    after: { item: 'SUMMARY', status: 'DONE', note: 'Discharge summary signed' },
+  });
+  return true;
+}
