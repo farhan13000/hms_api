@@ -1408,24 +1408,32 @@ enum EmrTemplateType {
 
 /// One set of vitals taken at a visit (nurse or doctor). bmi is worked out by the server from weight and height.
 model EmrVitals {
-  id           String   @id @default(uuid(7)) @db.Uuid
-  visitId      String   @map("visit_id") @db.Uuid
-  patientId    String   @map("patient_id") @db.Uuid
-  temperatureF Decimal? @map("temperature_f") @db.Decimal(4, 1)
-  pulse        Int?
-  bpSystolic   Int?     @map("bp_systolic")
-  bpDiastolic  Int?     @map("bp_diastolic")
-  respRate     Int?     @map("resp_rate")
-  spo2         Int?
-  weightKg     Decimal? @map("weight_kg") @db.Decimal(5, 2)
-  heightCm     Decimal? @map("height_cm") @db.Decimal(5, 1)
-  bmi          Decimal? @db.Decimal(4, 1)
+  id            String   @id @default(uuid(7)) @db.Uuid
+  /// an OPD visit, or (A12) an IPD admission: exactly one of the two (CHECK in the migration)
+  visitId       String?  @map("visit_id") @db.Uuid
+  admissionId   String?  @map("admission_id") @db.Uuid
+  patientId     String   @map("patient_id") @db.Uuid
+  temperatureF  Decimal? @map("temperature_f") @db.Decimal(4, 1)
+  pulse         Int?
+  bpSystolic    Int?     @map("bp_systolic")
+  bpDiastolic   Int?     @map("bp_diastolic")
+  respRate      Int?     @map("resp_rate")
+  spo2          Int?
+  weightKg      Decimal? @map("weight_kg") @db.Decimal(5, 2)
+  heightCm      Decimal? @map("height_cm") @db.Decimal(5, 1)
+  bmi           Decimal? @db.Decimal(4, 1)
   /// true when a value outside the usual range was confirmed by the person entering it
-  outOfRange   Boolean  @default(false) @map("out_of_range")
-  recordedById String   @map("recorded_by_id") @db.Uuid
-  at           DateTime @default(now()) @db.Timestamptz(3)
+  outOfRange    Boolean  @default(false) @map("out_of_range")
+  /// NEWS2 inputs (A12): supplemental oxygen and consciousness (A = alert, C / V / P / U = new confusion, voice, pain, unresponsive)
+  onOxygen      Boolean? @map("on_oxygen")
+  consciousness String?
+  /// NEWS2 total when the set has every parameter it needs, else null
+  news2         Int?
+  recordedById  String   @map("recorded_by_id") @db.Uuid
+  at            DateTime @default(now()) @db.Timestamptz(3)
 
   @@index([visitId, at])
+  @@index([admissionId, at])
   @@index([patientId, at])
   @@map("emr_vitals")
 }
@@ -2016,4 +2024,391 @@ model IpdDocument {
 
   @@index([admissionId, kind])
   @@map("ipd_documents")
+}
+
+// ================================================================================================================
+// M04 inpatient EMR (A12): doctor orders, IP notes, discharge summary, death record. Keyed by the IPD admission id
+// (no encounter table yet); admission data comes through the ipd service.
+// ================================================================================================================
+
+enum EmrOrderCategory {
+  MEDICATION
+  LAB
+  RADIOLOGY
+  PROCEDURE
+  DIET
+  NURSING
+}
+
+enum EmrOrderPriority {
+  ROUTINE
+  URGENT
+  STAT
+}
+
+enum EmrOrderStatus {
+  ACTIVE
+  COMPLETED
+  /// stopped before anything was given / done
+  CANCELLED
+  /// stopped after it had started (some doses given)
+  DISCONTINUED
+}
+
+model EmrOrder {
+  id          String              @id @default(uuid(7)) @db.Uuid
+  orderNo     String              @unique @map("order_no")
+  admissionId String              @map("admission_id") @db.Uuid
+  patientId   String              @map("patient_id") @db.Uuid
+  category    EmrOrderCategory
+  priority    EmrOrderPriority    @default(ROUTINE)
+  status      EmrOrderStatus      @default(ACTIVE)
+  /// what is ordered, as shown: the drug, test, procedure, diet or nursing instruction
+  title       String
+  /// a short code where one applies: test code (CBC), VITALS for a vitals-frequency nursing order
+  code        String?
+  /// nursing orders: repeat every N hours (e.g. vitals every 4 h)
+  everyHours  Int?                @map("every_hours")
+  /// specimen, clinical information, diet details …
+  details     Json?
+  note        String              @default("")
+  startAt     DateTime            @map("start_at") @db.Timestamptz(3)
+  stopAt      DateTime?           @map("stop_at") @db.Timestamptz(3)
+  /// allergy / duplicate warnings shown when the order was placed (they never block)
+  warnings    Json?
+  orderedById String              @map("ordered_by_id") @db.Uuid
+  stoppedById String?             @map("stopped_by_id") @db.Uuid
+  stoppedAt   DateTime?           @map("stopped_at") @db.Timestamptz(3)
+  stopReason  String?             @map("stop_reason")
+  createdAt   DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+  medication  EmrMedicationOrder?
+
+  @@index([admissionId, status])
+  @@index([patientId, createdAt])
+  @@map("emr_orders")
+}
+
+model EmrMedicationOrder {
+  orderId      String      @id @map("order_id") @db.Uuid
+  order        EmrOrder    @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  stockItemId  String?     @map("stock_item_id") @db.Uuid
+  drugName     String      @map("drug_name")
+  genericName  String      @map("generic_name")
+  /// amount per administration, in dose_unit (per slot of a "1-0-1" frequency it is dose × the slot's number)
+  dose         Decimal     @db.Decimal(10, 3)
+  doseUnit     String      @map("dose_unit")
+  route        EmrRxRoute
+  /// "1-0-1", "1-1-1-1", "SOS", "STAT" (A09 notation) or "Q6H" / "Q8H" …
+  frequency    String
+  prn          Boolean     @default(false)
+  timing       EmrRxTiming @default(ANY_TIME)
+  durationDays Int?        @map("duration_days")
+  instructions String      @default("")
+  /// insulin, heparin, KCl … (setting emr.highRiskDrugs): the MAR needs a second nurse as witness
+  highRisk     Boolean     @default(false) @map("high_risk")
+
+  @@map("emr_medication_orders")
+}
+
+enum EmrIpNoteType {
+  PROGRESS
+  CONSULTANT_VISIT
+  REFERRAL
+}
+
+model EmrIpNote {
+  id                  String              @id @default(uuid(7)) @db.Uuid
+  admissionId         String              @map("admission_id") @db.Uuid
+  patientId           String              @map("patient_id") @db.Uuid
+  type                EmrIpNoteType
+  subjective          String              @default("")
+  objective           String              @default("")
+  assessment          String              @default("")
+  plan                String              @default("")
+  /// referral: to which department / doctor
+  referToDepartmentId String?             @map("refer_to_department_id") @db.Uuid
+  referToDoctorId     String?             @map("refer_to_doctor_id") @db.Uuid
+  /// consultant visit: the visiting doctor (doctor master), whose fee is charged when the note is signed
+  doctorId            String?             @map("doctor_id") @db.Uuid
+  /// when it happened; a note written more than an hour later is a late entry (spec BR-02)
+  eventAt             DateTime            @map("event_at") @db.Timestamptz(3)
+  status              EmrDocStatus        @default(DRAFT)
+  authorId            String              @map("author_id") @db.Uuid
+  signedAt            DateTime?           @map("signed_at") @db.Timestamptz(3)
+  createdAt           DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+  addenda             EmrIpNoteAddendum[]
+
+  @@index([admissionId, eventAt])
+  @@map("emr_ip_notes")
+}
+
+model EmrIpNoteAddendum {
+  id       String    @id @default(uuid(7)) @db.Uuid
+  noteId   String    @map("note_id") @db.Uuid
+  note     EmrIpNote @relation(fields: [noteId], references: [id], onDelete: Restrict)
+  text     String
+  reason   String
+  authorId String    @map("author_id") @db.Uuid
+  at       DateTime  @default(now()) @db.Timestamptz(3)
+
+  @@index([noteId, at])
+  @@map("emr_ip_note_addenda")
+}
+
+model EmrDischargeSummary {
+  id                   String                        @id @default(uuid(7)) @db.Uuid
+  admissionId          String                        @unique @map("admission_id") @db.Uuid
+  patientId            String                        @map("patient_id") @db.Uuid
+  status               EmrDocStatus                  @default(DRAFT)
+  finalDiagnosis       String                        @default("") @map("final_diagnosis")
+  icd10Code            String?                       @map("icd10_code")
+  otherDiagnoses       String                        @default("") @map("other_diagnoses")
+  presentingComplaints String                        @default("") @map("presenting_complaints")
+  procedures           String                        @default("")
+  investigations       String                        @default("")
+  hospitalCourse       String                        @default("") @map("hospital_course")
+  conditionAtDischarge String                        @default("") @map("condition_at_discharge")
+  /// medicines on discharge: [{drugName, genericName, dose, frequency, timing, durationDays, instructionsEn, instructionsHi}]
+  medications          Json                          @default("[]")
+  adviceEn             String                        @default("") @map("advice_en")
+  adviceHi             String                        @default("") @map("advice_hi")
+  followUpDate         DateTime?                     @map("follow_up_date") @db.Date
+  followUpNote         String                        @default("") @map("follow_up_note")
+  createdById          String                        @map("created_by_id") @db.Uuid
+  updatedById          String                        @map("updated_by_id") @db.Uuid
+  signedById           String?                       @map("signed_by_id") @db.Uuid
+  signedAt             DateTime?                     @map("signed_at") @db.Timestamptz(3)
+  createdAt            DateTime                      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime                      @updatedAt @map("updated_at") @db.Timestamptz(3)
+  addenda              EmrDischargeSummaryAddendum[]
+
+  @@map("emr_discharge_summaries")
+}
+
+model EmrDischargeSummaryAddendum {
+  id        String              @id @default(uuid(7)) @db.Uuid
+  summaryId String              @map("summary_id") @db.Uuid
+  summary   EmrDischargeSummary @relation(fields: [summaryId], references: [id], onDelete: Restrict)
+  text      String
+  reason    String
+  authorId  String              @map("author_id") @db.Uuid
+  at        DateTime            @default(now()) @db.Timestamptz(3)
+
+  @@index([summaryId, at])
+  @@map("emr_discharge_summary_addenda")
+}
+
+enum EmrDeathStatus {
+  DRAFT
+  SUBMITTED
+  APPROVED
+}
+
+enum EmrDeathManner {
+  NATURAL
+  ACCIDENT
+  SUICIDE
+  HOMICIDE
+  PENDING_INVESTIGATION
+}
+
+/// Medical certificate of cause of death (MCCD, Form 4) and the death summary, approved by a second person.
+model EmrDeathRecord {
+  id               String         @id @default(uuid(7)) @db.Uuid
+  admissionId      String         @unique @map("admission_id") @db.Uuid
+  patientId        String         @map("patient_id") @db.Uuid
+  status           EmrDeathStatus @default(DRAFT)
+  deathAt          DateTime?      @map("death_at") @db.Timestamptz(3)
+  /// Part I: (a) immediate cause, due to (b), due to (c); each with the interval between onset and death
+  causeA           String         @default("") @map("cause_a")
+  intervalA        String         @default("") @map("interval_a")
+  causeB           String         @default("") @map("cause_b")
+  intervalB        String         @default("") @map("interval_b")
+  causeC           String         @default("") @map("cause_c")
+  intervalC        String         @default("") @map("interval_c")
+  /// Part II: other significant conditions contributing to death
+  otherConditions  String         @default("") @map("other_conditions")
+  manner           EmrDeathManner @default(NATURAL)
+  pregnancyRelated Boolean?       @map("pregnancy_related")
+  autopsy          Boolean        @default(false)
+  summary          String         @default("")
+  createdById      String         @map("created_by_id") @db.Uuid
+  updatedById      String         @map("updated_by_id") @db.Uuid
+  submittedById    String?        @map("submitted_by_id") @db.Uuid
+  submittedAt      DateTime?      @map("submitted_at") @db.Timestamptz(3)
+  approvedById     String?        @map("approved_by_id") @db.Uuid
+  approvedAt       DateTime?      @map("approved_at") @db.Timestamptz(3)
+  returnReason     String?        @map("return_reason")
+  createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("emr_death_records")
+}
+
+// ================================================================================================================
+// Nursing (A12): admission assessment, risk scores, intake / output, shift notes, handovers, care tasks, the MAR.
+// ================================================================================================================
+
+model NursingAssessment {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  admissionId String   @unique @map("admission_id") @db.Uuid
+  patientId   String   @map("patient_id") @db.Uuid
+  /// structured sections (vitals on arrival, allergies asked, skin, mobility, diet, elimination, pain, devices …)
+  data        Json
+  createdById String   @map("created_by_id") @db.Uuid
+  updatedById String   @map("updated_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("nursing_assessments")
+}
+
+enum NursingRiskKind {
+  MORSE
+  BRADEN
+}
+
+model NursingRiskScore {
+  id           String          @id @default(uuid(7)) @db.Uuid
+  admissionId  String          @map("admission_id") @db.Uuid
+  patientId    String          @map("patient_id") @db.Uuid
+  kind         NursingRiskKind
+  items        Json
+  score        Int
+  /// LOW / MODERATE / HIGH (Braden: NONE / MILD / MODERATE / HIGH / SEVERE)
+  level        String
+  recordedById String          @map("recorded_by_id") @db.Uuid
+  at           DateTime        @default(now()) @db.Timestamptz(3)
+
+  @@index([admissionId, kind, at])
+  @@map("nursing_risk_scores")
+}
+
+enum NursingIoDirection {
+  INTAKE
+  OUTPUT
+}
+
+model NursingIoEntry {
+  id           String             @id @default(uuid(7)) @db.Uuid
+  admissionId  String             @map("admission_id") @db.Uuid
+  patientId    String             @map("patient_id") @db.Uuid
+  direction    NursingIoDirection
+  /// intake ORAL / IV / RT_FEED / BLOOD / OTHER; output URINE / DRAIN / VOMIT / STOOL / ASPIRATE / OTHER
+  kind         String
+  volumeMl     Int                @map("volume_ml")
+  note         String             @default("")
+  /// when it was taken in / out (the entry time is created_at)
+  at           DateTime           @db.Timestamptz(3)
+  recordedById String             @map("recorded_by_id") @db.Uuid
+  createdAt    DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([admissionId, at])
+  @@map("nursing_io_entries")
+}
+
+enum NursingShift {
+  MORNING
+  EVENING
+  NIGHT
+}
+
+model NursingNote {
+  id          String       @id @default(uuid(7)) @db.Uuid
+  admissionId String       @map("admission_id") @db.Uuid
+  patientId   String       @map("patient_id") @db.Uuid
+  shift       NursingShift
+  text        String
+  /// when it happened; written over an hour later = late entry (spec BR-02)
+  eventAt     DateTime     @map("event_at") @db.Timestamptz(3)
+  lateEntry   Boolean      @default(false) @map("late_entry")
+  authorId    String       @map("author_id") @db.Uuid
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([admissionId, eventAt])
+  @@map("nursing_notes")
+}
+
+model NursingHandover {
+  id             String       @id @default(uuid(7)) @db.Uuid
+  admissionId    String       @map("admission_id") @db.Uuid
+  patientId      String       @map("patient_id") @db.Uuid
+  shift          NursingShift
+  situation      String
+  background     String       @default("")
+  assessment     String       @default("")
+  recommendation String       @default("")
+  givenById      String       @map("given_by_id") @db.Uuid
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([admissionId, createdAt])
+  @@map("nursing_handovers")
+}
+
+enum NursingTaskStatus {
+  OPEN
+  DONE
+  CANCELLED
+}
+
+model NursingTask {
+  id           String            @id @default(uuid(7)) @db.Uuid
+  admissionId  String            @map("admission_id") @db.Uuid
+  patientId    String            @map("patient_id") @db.Uuid
+  /// the doctor's nursing / diet order this task carries out, if any
+  orderId      String?           @map("order_id") @db.Uuid
+  title        String
+  dueAt        DateTime?         @map("due_at") @db.Timestamptz(3)
+  status       NursingTaskStatus @default(OPEN)
+  note         String            @default("")
+  doneById     String?           @map("done_by_id") @db.Uuid
+  doneAt       DateTime?         @map("done_at") @db.Timestamptz(3)
+  cancelReason String?           @map("cancel_reason")
+  createdById  String            @map("created_by_id") @db.Uuid
+  createdAt    DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([admissionId, status])
+  @@map("nursing_tasks")
+}
+
+enum NursingDoseStatus {
+  DUE
+  GIVEN
+  HELD
+  REFUSED
+  /// the order was stopped before this dose
+  CANCELLED
+}
+
+/// One planned (or PRN) dose of a medication order on the MAR.
+model NursingMarDose {
+  id            String            @id @default(uuid(7)) @db.Uuid
+  orderId       String            @map("order_id") @db.Uuid
+  admissionId   String            @map("admission_id") @db.Uuid
+  patientId     String            @map("patient_id") @db.Uuid
+  scheduledAt   DateTime          @map("scheduled_at") @db.Timestamptz(3)
+  /// amount due at this time, in the order's dose unit
+  dose          Decimal           @db.Decimal(10, 3)
+  prn           Boolean           @default(false)
+  status        NursingDoseStatus @default(DUE)
+  givenAt       DateTime?         @map("given_at") @db.Timestamptz(3)
+  doseGiven     Decimal?          @map("dose_given") @db.Decimal(10, 3)
+  /// the batch / item scanned
+  scannedCode   String?           @map("scanned_code")
+  patientScanOk Boolean?          @map("patient_scan_ok")
+  drugScanOk    Boolean?          @map("drug_scan_ok")
+  /// given outside the time window (the reason says why)
+  late          Boolean           @default(false)
+  reason        String?
+  recordedById  String?           @map("recorded_by_id") @db.Uuid
+  witnessById   String?           @map("witness_by_id") @db.Uuid
+  recordedAt    DateTime?         @map("recorded_at") @db.Timestamptz(3)
+  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([orderId, scheduledAt])
+  @@index([admissionId, scheduledAt])
+  @@map("nursing_mar_doses")
 }
