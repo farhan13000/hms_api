@@ -3,7 +3,7 @@ import { AppError, badRequest, unauthorized } from '../../lib/errors.js';
 import { newId } from '../../lib/ids.js';
 import { dummyHash, hashPassword, verifyPassword } from '../../lib/passwords.js';
 import { prisma } from '../../lib/prisma.js';
-import { permissionsForRoles } from './permissions.js';
+import { hasPermission, permissionsForRoles } from './permissions.js';
 import { hashToken, newRefreshToken, SESSION_TTL_MS, signAccessToken } from './tokens.js';
 
 export const MAX_FAILED_LOGINS = 5;
@@ -322,4 +322,43 @@ export async function changePassword(
     pwc: false,
   });
   return { accessToken: token, accessTokenExpiresAt: expiresAt };
+}
+
+/**
+ * A second person confirms an action with their own username and password (MAR witness for a high-risk drug, A12).
+ * Returns their user id, or throws 422 WITNESS_INVALID. A wrong password counts toward their login lockout,
+ * so the witness box cannot be used to guess passwords. Nothing else of a login happens (no session).
+ */
+export async function verifyWitness(
+  input: { username: string; password: string },
+  permission: string,
+): Promise<{ id: string; username: string }> {
+  const invalid = (detail: string) =>
+    new AppError(422, 'WITNESS_INVALID', detail, [{ path: 'witness', message: detail }]);
+  const username = input.username.trim().toLowerCase();
+  const user = await prisma.authUser.findUnique({ where: { username }, include: { roles: true } });
+  if (!user) {
+    await verifyPassword(await dummyHash(), input.password);
+    throw invalid('Witness username or password is wrong.');
+  }
+  const now = new Date();
+  if (user.lockedUntil && user.lockedUntil > now) throw invalid('The witness account is locked.');
+  if (!(await verifyPassword(user.passwordHash, input.password))) {
+    const lockUntil = new Date(now.getTime() + LOCK_MINUTES * 60_000);
+    await prisma.$executeRaw`
+      UPDATE auth_users SET
+        failed_logins = CASE WHEN failed_logins + 1 >= ${MAX_FAILED_LOGINS} THEN 0 ELSE failed_logins + 1 END,
+        locked_until  = CASE WHEN failed_logins + 1 >= ${MAX_FAILED_LOGINS}
+                             THEN ${lockUntil}::timestamptz ELSE locked_until END
+      WHERE id = ${user.id}::uuid`;
+    throw invalid('Witness username or password is wrong.');
+  }
+  if (!user.isActive) throw invalid('The witness account is deactivated.');
+  if (!(await hasPermission(user.roles.map((r) => r.roleCode), permission))) {
+    throw invalid('The witness may not give medicines.');
+  }
+  if (user.failedLogins > 0) {
+    await prisma.authUser.update({ where: { id: user.id }, data: { failedLogins: 0 } });
+  }
+  return { id: user.id, username: user.username };
 }

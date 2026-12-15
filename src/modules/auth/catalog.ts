@@ -85,6 +85,7 @@ export const PERMISSIONS = [
     prescribe: 'Write prescriptions',
     sign: 'Sign clinical documents (own visits)',
     'sign.any': "Sign another doctor's notes and prescriptions",
+    'death.approve': 'Approve a death certificate (MCCD) written by someone else',
   }),
   ...P('nursing', {
     view: 'View nursing records',
@@ -320,7 +321,8 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<Exclude<RoleCode, 'ADMIN'>, string
     'admin.audit.view',
     'admin.masters.view',
   ],
-  HOD: ['patient.view', 'emr.view', 'reports.view', 'reports.clinical', 'hr.leave.approve'],
+  // emr.death.approve: the head of department approves a death certificate written by a doctor of the unit (A12)
+  HOD: ['patient.view', 'emr.view', 'emr.death.approve', 'reports.view', 'reports.clinical', 'hr.leave.approve'],
 };
 
 /** Expands "module.*" against the catalog; throws on a code that does not exist (catches typos). */

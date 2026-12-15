@@ -118,6 +118,41 @@ export const SETTINGS = {
     description:
       'Allergy groups for the prescription warning: an allergy alert naming the group (e.g. "penicillin") also warns on these drug names (part of a word is enough)',
   }),
+  'emr.highRiskDrugs': define({
+    schema: z.array(z.string().trim().toLowerCase().min(3).max(40)).max(100),
+    default: ['insulin', 'heparin', 'enoxaparin', 'potassium chloride', 'warfarin', 'morphine', 'fentanyl', 'digoxin'],
+    description:
+      'High-alert medicines (part of the drug or generic name is enough): giving one on the MAR needs a second nurse as witness',
+  }),
+  'nursing.marSlotTimes': define({
+    schema: z.object({
+      three: z.tuple([Time24h, Time24h, Time24h]),
+      four: z.tuple([Time24h, Time24h, Time24h, Time24h]),
+    }),
+    default: { three: ['08:00', '14:00', '20:00'], four: ['06:00', '12:00', '18:00', '22:00'] },
+    description:
+      'MAR clock times (IST) for a frequency written as 3 slots (1-0-1, 1-1-1: morning, noon, night) or 4 slots (1-1-1-1); in time order',
+  }),
+  'nursing.shiftStarts': define({
+    schema: z.object({ morning: Time24h, evening: Time24h, night: Time24h }),
+    default: { morning: '08:00', evening: '14:00', night: '20:00' },
+    description: 'When the nursing shifts start (IST): the shift of a note or handover is read from its time',
+  }),
+  'nursing.ioDayStart': define({
+    schema: Time24h,
+    default: '08:00',
+    description: 'The intake / output day runs from this time to the same time next day (IST)',
+  }),
+  'nursing.marWindowMinutes': define({
+    schema: z.number().int().min(15).max(180),
+    default: 60,
+    description: 'A dose given more than this many minutes before or after its time needs a reason and is marked late',
+  }),
+  'nursing.vitalsEveryHours': define({
+    schema: z.number().int().min(1).max(24),
+    default: 6,
+    description: 'How often ward vitals are due when the doctor has not ordered a frequency',
+  }),
   'stock.minShelfDaysAtGrn': define({
     schema: z.number().int().min(0).max(1095),
     default: 180,
