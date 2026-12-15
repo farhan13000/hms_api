@@ -354,7 +354,12 @@ export async function verifyWitness(
     throw invalid('Witness username or password is wrong.');
   }
   if (!user.isActive) throw invalid('The witness account is deactivated.');
-  if (!(await hasPermission(user.roles.map((r) => r.roleCode), permission))) {
+  if (
+    !(await hasPermission(
+      user.roles.map((r) => r.roleCode),
+      permission,
+    ))
+  ) {
     throw invalid('The witness may not give medicines.');
   }
   if (user.failedLogins > 0) {

@@ -120,7 +120,16 @@ export const SETTINGS = {
   }),
   'emr.highRiskDrugs': define({
     schema: z.array(z.string().trim().toLowerCase().min(3).max(40)).max(100),
-    default: ['insulin', 'heparin', 'enoxaparin', 'potassium chloride', 'warfarin', 'morphine', 'fentanyl', 'digoxin'],
+    default: [
+      'insulin',
+      'heparin',
+      'enoxaparin',
+      'potassium chloride',
+      'warfarin',
+      'morphine',
+      'fentanyl',
+      'digoxin',
+    ],
     description:
       'High-alert medicines (part of the drug or generic name is enough): giving one on the MAR needs a second nurse as witness',
   }),
@@ -146,7 +155,8 @@ export const SETTINGS = {
   'nursing.marWindowMinutes': define({
     schema: z.number().int().min(15).max(180),
     default: 60,
-    description: 'A dose given more than this many minutes before or after its time needs a reason and is marked late',
+    description:
+      'A dose given more than this many minutes before or after its time needs a reason and is marked late',
   }),
   'nursing.vitalsEveryHours': define({
     schema: z.number().int().min(1).max(24),

@@ -322,7 +322,14 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<Exclude<RoleCode, 'ADMIN'>, string
     'admin.masters.view',
   ],
   // emr.death.approve: the head of department approves a death certificate written by a doctor of the unit (A12)
-  HOD: ['patient.view', 'emr.view', 'emr.death.approve', 'reports.view', 'reports.clinical', 'hr.leave.approve'],
+  HOD: [
+    'patient.view',
+    'emr.view',
+    'emr.death.approve',
+    'reports.view',
+    'reports.clinical',
+    'hr.leave.approve',
+  ],
 };
 
 /** Expands "module.*" against the catalog; throws on a code that does not exist (catches typos). */

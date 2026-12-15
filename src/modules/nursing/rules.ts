@@ -49,7 +49,11 @@ export const MAX_SCHEDULE_DAYS = 30;
 export const OPEN_HORIZON_HOURS = 48;
 
 /** When the order's doses end: its stop time, else start + duration days, else null (open-ended). */
-export function courseEnd(o: { startAt: Date; stopAt?: Date | null; durationDays?: number | null }): Date | null {
+export function courseEnd(o: {
+  startAt: Date;
+  stopAt?: Date | null;
+  durationDays?: number | null;
+}): Date | null {
   if (o.stopAt) return o.stopAt;
   if (o.durationDays) return new Date(o.startAt.getTime() + o.durationDays * DAY);
   return null;
@@ -180,13 +184,43 @@ export function news2(v: News2Input): News2 | null {
   }
   const tempC = Math.round((((temperatureF - 32) * 5) / 9) * 10) / 10;
   const parts = [
-    band(respRate, [[8, 3], [11, 1], [20, 0], [24, 2], [Infinity, 3]]),
-    band(spo2, [[91, 3], [93, 2], [95, 1], [Infinity, 0]]),
+    band(respRate, [
+      [8, 3],
+      [11, 1],
+      [20, 0],
+      [24, 2],
+      [Infinity, 3],
+    ]),
+    band(spo2, [
+      [91, 3],
+      [93, 2],
+      [95, 1],
+      [Infinity, 0],
+    ]),
     onOxygen ? 2 : 0,
-    band(bpSystolic, [[90, 3], [100, 2], [110, 1], [219, 0], [Infinity, 3]]),
-    band(pulse, [[40, 3], [50, 1], [90, 0], [110, 1], [130, 2], [Infinity, 3]]),
+    band(bpSystolic, [
+      [90, 3],
+      [100, 2],
+      [110, 1],
+      [219, 0],
+      [Infinity, 3],
+    ]),
+    band(pulse, [
+      [40, 3],
+      [50, 1],
+      [90, 0],
+      [110, 1],
+      [130, 2],
+      [Infinity, 3],
+    ]),
     consciousness.toUpperCase() === 'A' ? 0 : 3,
-    band(tempC, [[35.0, 3], [36.0, 1], [38.0, 0], [39.0, 1], [Infinity, 2]]),
+    band(tempC, [
+      [35.0, 3],
+      [36.0, 1],
+      [38.0, 0],
+      [39.0, 1],
+      [Infinity, 2],
+    ]),
   ];
   const score = parts.reduce((a, b) => a + b, 0);
   const redScore = parts.includes(3);
@@ -234,8 +268,7 @@ export function braden(b: BradenInput): {
   score: number;
   level: 'SEVERE' | 'HIGH' | 'MODERATE' | 'MILD' | 'NONE';
 } {
-  const score =
-    b.sensoryPerception + b.moisture + b.activity + b.mobility + b.nutrition + b.frictionShear;
+  const score = b.sensoryPerception + b.moisture + b.activity + b.mobility + b.nutrition + b.frictionShear;
   const level =
     score <= 9 ? 'SEVERE' : score <= 12 ? 'HIGH' : score <= 14 ? 'MODERATE' : score <= 18 ? 'MILD' : 'NONE';
   return { score, level };

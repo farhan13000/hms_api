@@ -41,21 +41,28 @@ describe('marSchedule', () => {
     const doses = marSchedule(parseOrderFrequency('1-0-1')!, 500, window, SLOTS);
     // 10:30 start: today's 08:00 is past; 20:00 today, 08:00 + 20:00 tomorrow, 08:00 the day after (< 10:30)
     expect(times(doses)).toEqual(
-      [
-        '2026-12-15T20:00:00',
-        '2026-12-16T08:00:00',
-        '2026-12-16T20:00:00',
-        '2026-12-17T08:00:00',
-      ].map((s) => ist(s).toISOString()),
+      ['2026-12-15T20:00:00', '2026-12-16T08:00:00', '2026-12-16T20:00:00', '2026-12-17T08:00:00'].map((s) =>
+        ist(s).toISOString(),
+      ),
     );
     expect(doses.every((d) => d.dose === 500)).toBe(true);
   });
 
   it('multiplies the dose by the slot units and uses the 4-slot times for 1-1-1-1', () => {
     const start = ist('2026-12-15T00:00:00');
-    const half = marSchedule(parseOrderFrequency('½-0-1')!, 10, { from: start, to: ist('2026-12-16T00:00:00') }, SLOTS);
+    const half = marSchedule(
+      parseOrderFrequency('½-0-1')!,
+      10,
+      { from: start, to: ist('2026-12-16T00:00:00') },
+      SLOTS,
+    );
     expect(half.map((d) => d.dose)).toEqual([5, 10]);
-    const qid = marSchedule(parseOrderFrequency('QID')!, 1, { from: start, to: ist('2026-12-16T00:00:00') }, SLOTS);
+    const qid = marSchedule(
+      parseOrderFrequency('QID')!,
+      1,
+      { from: start, to: ist('2026-12-16T00:00:00') },
+      SLOTS,
+    );
     expect(times(qid)).toEqual(
       ['06:00', '12:00', '18:00', '22:00'].map((t) => ist(`2026-12-15T${t}:00`).toISOString()),
     );
@@ -63,7 +70,12 @@ describe('marSchedule', () => {
 
   it('spaces Q8H doses from the start time', () => {
     const start = ist('2026-12-15T09:15:00');
-    const doses = marSchedule(parseOrderFrequency('Q8H')!, 1, { from: start, to: ist('2026-12-16T09:15:00') }, SLOTS);
+    const doses = marSchedule(
+      parseOrderFrequency('Q8H')!,
+      1,
+      { from: start, to: ist('2026-12-16T09:15:00') },
+      SLOTS,
+    );
     expect(times(doses)).toEqual(
       ['2026-12-15T09:15:00', '2026-12-15T17:15:00', '2026-12-16T01:15:00'].map((s) => ist(s).toISOString()),
     );
@@ -89,7 +101,9 @@ describe('marSchedule', () => {
     const start = ist('2026-12-15T08:00:00');
     expect(scheduleWindow({ startAt: start }, start).to).toEqual(ist('2026-12-17T08:00:00'));
     expect(scheduleWindow({ startAt: start, durationDays: 5 }, start).to).toEqual(ist('2026-12-20T08:00:00'));
-    expect(scheduleWindow({ startAt: start, durationDays: 90 }, start).to).toEqual(ist('2027-01-14T08:00:00'));
+    expect(scheduleWindow({ startAt: start, durationDays: 90 }, start).to).toEqual(
+      ist('2027-01-14T08:00:00'),
+    );
     const stop = ist('2026-12-16T12:00:00');
     expect(scheduleWindow({ startAt: start, stopAt: stop, durationDays: 5 }, start).to).toEqual(stop);
   });
@@ -126,11 +140,23 @@ describe('news2', () => {
     expect(news2({ ...normal, spo2: null })).toBeNull();
   });
   it('flags a single 3 as low-medium', () => {
-    expect(news2({ ...normal, consciousness: 'V' })).toEqual({ score: 3, redScore: true, risk: 'LOW_MEDIUM' });
+    expect(news2({ ...normal, consciousness: 'V' })).toEqual({
+      score: 3,
+      redScore: true,
+      risk: 'LOW_MEDIUM',
+    });
   });
   it('adds up a sick patient', () => {
     // RR 26 (3) + SpO2 93 (2) + O2 (2) + SBP 95 (2) + pulse 115 (2) + A (0) + 102.2 °F = 39.0 °C (1) = 12
-    const sick = { ...normal, respRate: 26, spo2: 93, onOxygen: true, bpSystolic: 95, pulse: 115, temperatureF: 102.2 };
+    const sick = {
+      ...normal,
+      respRate: 26,
+      spo2: 93,
+      onOxygen: true,
+      bpSystolic: 95,
+      pulse: 115,
+      temperatureF: 102.2,
+    };
     expect(news2(sick)).toEqual({ score: 12, redScore: true, risk: 'HIGH' });
     expect(news2({ ...normal, respRate: 22, pulse: 112, temperatureF: 101 })?.risk).toBe('MEDIUM');
   });
@@ -148,7 +174,10 @@ describe('risk scores', () => {
     } as const;
     expect(morse(base)).toEqual({ score: 0, level: 'LOW' });
     expect(morse({ ...base, historyOfFalling: true })).toEqual({ score: 25, level: 'MODERATE' });
-    expect(morse({ ...base, historyOfFalling: true, ivOrHeparinLock: true })).toEqual({ score: 45, level: 'HIGH' });
+    expect(morse({ ...base, historyOfFalling: true, ivOrHeparinLock: true })).toEqual({
+      score: 45,
+      level: 'HIGH',
+    });
   });
   it('Braden: lower is worse', () => {
     const all = (n: number) => ({
