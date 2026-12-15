@@ -165,6 +165,16 @@ export async function itemsByIds(ids: readonly string[], db: Tx = prisma) {
   return new Map(rows.map((r) => [r.id, toItem(r)]));
 }
 
+/** The item a scanned barcode or typed item code names, or null (MAR drug check, A12). */
+export async function itemByCode(code: string): Promise<StockItemView | null> {
+  const c = code.trim();
+  if (!c) return null;
+  const row = await prisma.stockItem.findFirst({
+    where: { OR: [{ barcode: c }, { code: c.toUpperCase() }] },
+  });
+  return row ? toItem(row) : null;
+}
+
 /** What a sale may take today: the cut-off is "expiry after today + pharmacy.minShelfDaysAtSale". */
 export async function saleCutoff() {
   const today = dateIST();
