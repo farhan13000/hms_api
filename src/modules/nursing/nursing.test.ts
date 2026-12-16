@@ -33,7 +33,15 @@ type Dose = {
   witness: { id: string } | null;
   timing: string | null;
 };
-type Mar = { orders: { orderId: string; highRisk: boolean; doses: Dose[] }[] };
+type Mar = {
+  orders: {
+    orderId: string;
+    highRisk: boolean;
+    barcode: string | null;
+    itemCode: string | null;
+    doses: Dose[];
+  }[];
+};
 
 let cast: Cast;
 const HOUR = 3_600_000;
@@ -294,7 +302,10 @@ describe('MAR administration', () => {
     );
     expect(given.status).toBe('GIVEN');
     const marView = ok<Mar>(await get(`/nursing/admissions/${a.id}/mar`, cast.nurse));
-    expect(marView.orders.find((o) => o.orderId === prn.id)?.doses).toHaveLength(1);
+    const prnRow = marView.orders.find((o) => o.orderId === prn.id);
+    expect(prnRow?.doses).toHaveLength(1);
+    // the MAR carries the ordered item's barcode, so a scan finds the order on the screen
+    expect(prnRow).toMatchObject({ barcode: prnItem.barcode, itemCode: prnItem.code });
   });
 });
 
@@ -336,8 +347,31 @@ describe('ward charts', () => {
       await get(`/nursing/ward?wardId=${wardId}`, cast.nurse),
     );
     expect(ward.items).toEqual([
-      expect.objectContaining({ admissionId: a.id, news2: 12, vitalsOverdue: false }),
+      expect.objectContaining({
+        admissionId: a.id,
+        news2: 12,
+        vitalsOverdue: false,
+        doctor: { id: cast.doctorId, name: 'Dr Inpatient Rao' },
+      }),
     ]);
+    // "my patients": the admitting doctor's filter, on the ward list and the admissions list
+    const mine = ok<{ items: { admissionId: string }[] }>(
+      await get(`/nursing/ward?wardId=${wardId}&doctorId=${cast.doctorId}`, cast.doctor),
+    );
+    expect(mine.items.map((i) => i.admissionId)).toEqual([a.id]);
+    const otherDoctor = '0193f5d0-0000-7000-8000-000000000000';
+    const none = ok<{ items: unknown[] }>(
+      await get(`/nursing/ward?wardId=${wardId}&doctorId=${otherDoctor}`, cast.doctor),
+    );
+    expect(none.items).toEqual([]);
+    const listed = ok<{ items: { id: string }[] }>(
+      await get(`/ipd/admissions?doctorId=${cast.doctorId}&wardId=${wardId}`, cast.doctor),
+    );
+    expect(listed.items.map((i) => i.id)).toEqual([a.id]);
+    const notListed = ok<{ items: unknown[] }>(
+      await get(`/ipd/admissions?doctorId=${otherDoctor}&wardId=${wardId}`, cast.doctor),
+    );
+    expect(notListed.items).toEqual([]);
   });
 
   it('intake / output, notes, risk scores, assessment and tasks', async () => {

@@ -20,9 +20,10 @@ import {
   type MedicationOrderForMar,
 } from '../emr/ip-service.js';
 import { activeAdmissionsForEmr, admissionForEmr, type AdmissionForEmr } from '../ipd/service.js';
+import { doctorBriefs } from '../masters/service.js';
 import { patientBriefs } from '../patient/service.js';
 import { getAppSetting } from '../settings/service.js';
-import { itemByCode } from '../stock/service.js';
+import { itemByCode, itemsByIds } from '../stock/service.js';
 import { userNames } from '../users/service.js';
 import { topUpDoses } from './mar.js';
 import {
@@ -62,31 +63,33 @@ export async function wardOverview(q: In<typeof S.WardQuery>) {
   const now = new Date();
   const admissions = await activeAdmissionsForEmr(q);
   const ids = admissions.map((a) => a.id);
-  const [patients, vitals, vitalsHours, defaultHours, window, dueDoses, tasks, risks] = await Promise.all([
-    patientBriefs(admissions.map((a) => a.patientId)),
-    latestVitalsMany(ids),
-    vitalsOrderHoursMany(ids),
-    getAppSetting('nursing.vitalsEveryHours'),
-    getAppSetting('nursing.marWindowMinutes'),
-    prisma.nursingMarDose.findMany({
-      where: {
-        admissionId: { in: ids },
-        status: 'DUE',
-        scheduledAt: { lte: new Date(now.getTime() + HOUR) },
-      },
-      select: { admissionId: true, scheduledAt: true },
-    }),
-    prisma.nursingTask.groupBy({
-      by: ['admissionId'],
-      where: { admissionId: { in: ids }, status: 'OPEN' },
-      _count: true,
-    }),
-    prisma.nursingRiskScore.findMany({
-      where: { admissionId: { in: ids } },
-      orderBy: { at: 'desc' },
-      distinct: ['admissionId', 'kind'],
-    }),
-  ]);
+  const [patients, doctors, vitals, vitalsHours, defaultHours, window, dueDoses, tasks, risks] =
+    await Promise.all([
+      patientBriefs(admissions.map((a) => a.patientId)),
+      doctorBriefs(admissions.map((a) => a.doctorId)),
+      latestVitalsMany(ids),
+      vitalsOrderHoursMany(ids),
+      getAppSetting('nursing.vitalsEveryHours'),
+      getAppSetting('nursing.marWindowMinutes'),
+      prisma.nursingMarDose.findMany({
+        where: {
+          admissionId: { in: ids },
+          status: 'DUE',
+          scheduledAt: { lte: new Date(now.getTime() + HOUR) },
+        },
+        select: { admissionId: true, scheduledAt: true },
+      }),
+      prisma.nursingTask.groupBy({
+        by: ['admissionId'],
+        where: { admissionId: { in: ids }, status: 'OPEN' },
+        _count: true,
+      }),
+      prisma.nursingRiskScore.findMany({
+        where: { admissionId: { in: ids } },
+        orderBy: { at: 'desc' },
+        distinct: ['admissionId', 'kind'],
+      }),
+    ]);
   const taskCount = new Map(tasks.map((t) => [t.admissionId, t._count]));
   const items = admissions.map((a) => {
     const p = patients.get(a.patientId);
@@ -109,6 +112,7 @@ export async function wardOverview(q: In<typeof S.WardQuery>) {
         ageYears: p?.ageYears ?? null,
       },
       bed: a.bed,
+      doctor: { id: a.doctorId, name: doctors.get(a.doctorId)?.name ?? '' },
       status: a.status,
       news2: v?.news2 ?? null,
       news2Risk: v?.news2Risk ?? null,
@@ -569,12 +573,13 @@ export async function mar(admissionId: string, q: In<typeof S.MarQuery>) {
   }
   const orders = await medicationOrdersForMar(admissionId);
   await topUp(orders, now);
-  const [doses, windowMinutes] = await Promise.all([
+  const [doses, windowMinutes, items] = await Promise.all([
     prisma.nursingMarDose.findMany({
       where: { admissionId, scheduledAt: { gte: from, lt: to } },
       orderBy: { scheduledAt: 'asc' },
     }),
     getAppSetting('nursing.marWindowMinutes'),
+    itemsByIds(orders.flatMap((o) => (o.stockItemId ? [o.stockItemId] : []))),
   ]);
   const names = await doseNames(doses);
   return {
@@ -598,6 +603,9 @@ export async function mar(admissionId: string, q: In<typeof S.MarQuery>) {
         frequency: o.frequency,
         prn: o.prn,
         highRisk: o.highRisk,
+        stockItemId: o.stockItemId,
+        itemCode: o.stockItemId ? (items.get(o.stockItemId)?.code ?? null) : null,
+        barcode: o.stockItemId ? (items.get(o.stockItemId)?.barcode ?? null) : null,
         startAt: iso(o.startAt),
         stopAt: isoOrNull(o.stopAt),
         doses: doses.filter((d) => d.orderId === o.id).map((d) => toDose(d, names, now, windowMinutes)),

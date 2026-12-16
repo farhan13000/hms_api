@@ -15,7 +15,12 @@ export const IdParams = z.object({ id: Uuid });
 export const Shift = z.enum(['MORNING', 'EVENING', 'NIGHT']);
 
 // ---- ward overview ----------------------------------------------------------------------------------------------
-export const WardQuery = z.object({ wardId: Uuid.optional() });
+export const WardQuery = z.object({
+  wardId: Uuid.optional(),
+  doctorId: Uuid.optional().openapi({
+    description: 'Only this admitting doctor\'s patients ("my patients")',
+  }),
+});
 export const WardPatient = registry.register(
   'NursingWardPatient',
   z.object({
@@ -29,6 +34,7 @@ export const WardPatient = registry.register(
       ageYears: z.number().nullable(),
     }),
     bed: z.object({ code: z.string(), wardName: z.string() }).nullable(),
+    doctor: z.object({ id: Uuid, name: z.string() }),
     status: z.string(),
     news2: z.number().int().nullable(),
     news2Risk: z.enum(['LOW', 'LOW_MEDIUM', 'MEDIUM', 'HIGH']).nullable(),
@@ -413,6 +419,14 @@ export const MarOrderRow = z.object({
   frequency: z.string(),
   prn: z.boolean(),
   highRisk: z.boolean(),
+  stockItemId: Uuid.nullable().openapi({
+    description: 'The ordered formulary item (null for a free-text drug)',
+  }),
+  itemCode: z.string().nullable(),
+  barcode: z
+    .string()
+    .nullable()
+    .openapi({ description: "The item's barcode: a scan finds this order on the MAR" }),
   startAt: DateTime,
   stopAt: DateTime.nullable(),
   doses: z.array(MarDose),

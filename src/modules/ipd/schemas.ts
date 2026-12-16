@@ -339,6 +339,9 @@ export const AdmissionListQuery = z.object({
   wardId: Uuid.optional(),
   patientId: Uuid.optional(),
   ipNo: Text(30).optional(),
+  doctorId: Uuid.optional().openapi({
+    description: 'The admitting doctor\'s patients (a doctor\'s "my patients")',
+  }),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(50),
 });

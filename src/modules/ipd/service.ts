@@ -1061,6 +1061,7 @@ export async function listAdmissions(q: In<typeof S.AdmissionListQuery>) {
     status: q.status === 'ACTIVE' ? { in: ACTIVE } : q.status,
     ...(q.patientId ? { patientId: q.patientId } : {}),
     ...(q.ipNo ? { ipNo: { contains: q.ipNo, mode: 'insensitive' } } : {}),
+    ...(q.doctorId ? { doctorId: q.doctorId } : {}),
   };
   if (q.wardId) {
     const beds = await prisma.ipdBed.findMany({ where: { wardId: q.wardId }, select: { id: true } });
@@ -2134,8 +2135,13 @@ export async function admissionForEmr(id: string, db: Tx = prisma): Promise<Admi
 }
 
 /** The running admissions (of one ward), for the nursing ward list: one query for admissions, one for beds. */
-export async function activeAdmissionsForEmr(q: { wardId?: string } = {}): Promise<AdmissionForEmr[]> {
-  const where: Prisma.IpdAdmissionWhereInput = { status: { in: ACTIVE } };
+export async function activeAdmissionsForEmr(
+  q: { wardId?: string; doctorId?: string } = {},
+): Promise<AdmissionForEmr[]> {
+  const where: Prisma.IpdAdmissionWhereInput = {
+    status: { in: ACTIVE },
+    ...(q.doctorId ? { doctorId: q.doctorId } : {}),
+  };
   if (q.wardId) {
     const beds = await prisma.ipdBed.findMany({ where: { wardId: q.wardId }, select: { id: true } });
     where.currentBedId = { in: beds.map((b) => b.id) };
