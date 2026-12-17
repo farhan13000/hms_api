@@ -21,6 +21,7 @@ import { numberingRouter } from './modules/numbering/routes.js';
 import { nursingRouter } from './modules/nursing/routes.js';
 import { opdRouter } from './modules/opd/routes.js';
 import { patientRouter } from './modules/patient/routes.js';
+import { pharmacyInpatientRouter } from './modules/pharmacy/ip-routes.js';
 import { pharmacyRouter } from './modules/pharmacy/routes.js';
 import { settingsRouter } from './modules/settings/routes.js';
 import { stockRouter } from './modules/stock/routes.js';
@@ -57,6 +58,7 @@ api.use(emrRouter);
 api.use(ipdRouter);
 api.use(emrInpatientRouter);
 api.use(nursingRouter);
+api.use(pharmacyInpatientRouter);
 
 api.get('/openapi.json', (_req, res) => {
   res.json(buildOpenApiDocument());
