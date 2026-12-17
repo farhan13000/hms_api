@@ -308,4 +308,44 @@ describe('OpenAPI', () => {
     const wrong = expected.filter(([path, method, id]) => doc.paths[path]?.[method]?.operationId !== id);
     expect(wrong).toEqual([]);
   });
+
+  it('lists the A13 inpatient pharmacy endpoints', async () => {
+    const doc = bodyOf<Doc>(await request(app).get('/api/v1/openapi.json'));
+    const expected: [string, string, string][] = [
+      ['/pharmacy/stores', 'get', 'listPharmacyStores'],
+      ['/pharmacy/stores', 'post', 'createPharmacyStore'],
+      ['/pharmacy/stores/{id}', 'patch', 'updatePharmacyStore'],
+      ['/pharmacy/stores/{id}/par-levels', 'get', 'pharmacyParLevels'],
+      ['/pharmacy/stores/{id}/par-levels', 'put', 'setPharmacyParLevels'],
+      ['/pharmacy/ip/worklist', 'get', 'pharmacyIpWorklist'],
+      ['/pharmacy/ip/admissions/{admissionId}/orders', 'get', 'pharmacyAdmissionOrders'],
+      ['/pharmacy/ip/orders/{orderId}/verify', 'post', 'verifyPharmacyOrder'],
+      ['/pharmacy/ip/orders/{orderId}/query', 'post', 'queryPharmacyOrder'],
+      ['/pharmacy/ip/orders/{orderId}/answer', 'post', 'answerPharmacyOrderQuery'],
+      ['/pharmacy/indents', 'get', 'listPharmacyIndents'],
+      ['/pharmacy/indents', 'post', 'createPharmacyIndent'],
+      ['/pharmacy/indents/{id}', 'get', 'getPharmacyIndent'],
+      ['/pharmacy/ip/issues', 'post', 'createPharmacyIssue'],
+      ['/pharmacy/indents/from-par', 'post', 'createPharmacyIndentFromPar'],
+      ['/pharmacy/transfers', 'post', 'createPharmacyTransfer'],
+      ['/pharmacy/indents/{id}/pick', 'post', 'pickPharmacyIndent'],
+      ['/pharmacy/indents/{id}/check', 'post', 'checkPharmacyIndent'],
+      ['/pharmacy/indents/{id}/dispatch', 'post', 'dispatchPharmacyIndent'],
+      ['/pharmacy/indents/{id}/receive', 'post', 'receivePharmacyIndent'],
+      ['/pharmacy/indents/{id}/resolve', 'post', 'resolvePharmacyIndentPick'],
+      ['/pharmacy/indents/{id}/cancel', 'post', 'cancelPharmacyIndent'],
+      ['/pharmacy/cart-fill/run', 'post', 'runPharmacyCartFill'],
+      ['/pharmacy/ward-stock/use', 'post', 'recordPharmacyWardUse'],
+      ['/pharmacy/ip/admissions/{admissionId}/issued', 'get', 'pharmacyIssuedForAdmission'],
+      ['/pharmacy/ip/returns', 'get', 'listPharmacyIpReturns'],
+      ['/pharmacy/ip/returns', 'post', 'createPharmacyIpReturn'],
+      ['/pharmacy/ip/returns/{id}/accept', 'post', 'acceptPharmacyIpReturn'],
+      ['/pharmacy/ip/returns/{id}/reject', 'post', 'rejectPharmacyIpReturn'],
+      ['/pharmacy/ip/admissions/{admissionId}/clear', 'post', 'pharmacyDischargeClear'],
+      ['/pharmacy/registers/{type}', 'get', 'pharmacyControlledRegister'],
+      ['/pharmacy/controlled/wastage', 'post', 'recordPharmacyWastage'],
+    ];
+    const wrong = expected.filter(([path, method, id]) => doc.paths[path]?.[method]?.operationId !== id);
+    expect(wrong).toEqual([]);
+  });
 });
