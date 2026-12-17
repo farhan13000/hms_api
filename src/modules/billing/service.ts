@@ -127,8 +127,9 @@ const toCharge = (c: ChargeRow) => ({
   serviceId: c.serviceId,
   description: c.description,
   qty: c.qty,
+  creditedQty: c.creditedQty,
   rate: n(c.rate),
-  amount: c.qty * n(c.rate),
+  amount: (c.qty - c.creditedQty) * n(c.rate),
   gstRateBp: c.gstRateBp,
   sourceModule: c.sourceModule,
   sourceRef: c.sourceRef,
@@ -136,6 +137,78 @@ const toCharge = (c: ChargeRow) => ({
   invoiceId: c.invoiceId,
   createdAt: iso(c.createdAt),
 });
+
+export type ChargeCreditInput = {
+  /** the charge, as it was added */
+  chargeSourceModule: string;
+  chargeSourceRef: string;
+  qty: number;
+  /** what gives the units back, unique within the module (e.g. a return line id) */
+  sourceModule: string;
+  sourceRef: string;
+  reason: string;
+};
+
+/**
+ * Gives units of an open charge back, inside the caller's transaction (A13: medicines returned from the ward before
+ * the inpatient bill). The credit row's source is unique, so a retried return credits nothing more (created:
+ * false). The charge row is locked first; it must still be open (409 CHARGE_BILLED once it is on a bill: that needs
+ * a credit note) and never gives back more than it charged (409 CREDIT_EXCEEDS_CHARGE). A charge whose every unit
+ * came back is cancelled.
+ */
+export async function creditCharge(tx: Tx, c: ChargeCreditInput, meta: Meta) {
+  const locked = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM billing_charges
+    WHERE source_module = ${c.chargeSourceModule} AND source_ref = ${c.chargeSourceRef}
+    FOR UPDATE`;
+  if (!locked[0]) throw notFound('CHARGE_NOT_FOUND', 'The charge to credit was not found.');
+  const charge = await tx.billingCharge.findUniqueOrThrow({ where: { id: locked[0].id } });
+  const done = await tx.billingChargeCredit.findUnique({
+    where: { sourceModule_sourceRef: { sourceModule: c.sourceModule, sourceRef: c.sourceRef } },
+  });
+  if (done) return { charge: toCharge(charge), amount: n(done.amount), created: false };
+  if (charge.status === 'BILLED') {
+    throw conflict(
+      'CHARGE_BILLED',
+      `${charge.description} is already on a bill: return it with a credit note.`,
+    );
+  }
+  if (charge.status !== 'OPEN' || charge.creditedQty + c.qty > charge.qty) {
+    throw conflict(
+      'CREDIT_EXCEEDS_CHARGE',
+      `Only ${charge.status === 'OPEN' ? charge.qty - charge.creditedQty : 0} of ${charge.description} can be given back.`,
+    );
+  }
+  const amount = BigInt(c.qty) * charge.rate;
+  await tx.billingChargeCredit.create({
+    data: {
+      chargeId: charge.id,
+      qty: c.qty,
+      amount,
+      sourceModule: c.sourceModule,
+      sourceRef: c.sourceRef,
+      reason: c.reason,
+      createdById: meta.actorId,
+    },
+  });
+  const creditedQty = charge.creditedQty + c.qty;
+  const after = await tx.billingCharge.update({
+    where: { id: charge.id },
+    data:
+      creditedQty === charge.qty
+        ? { creditedQty, status: 'CANCELLED', cancelReason: `Returned: ${c.reason}` }
+        : { creditedQty },
+  });
+  await audit(tx, {
+    ...meta,
+    action: 'credit',
+    entity: 'billing_charge',
+    entityId: charge.id,
+    before: { creditedQty: charge.creditedQty, status: charge.status },
+    after: { creditedQty, status: after.status, qty: c.qty, amount: n(amount), source: c.sourceRef },
+  });
+  return { charge: toCharge(after), amount: n(amount), created: true };
+}
 
 export async function listCharges(q: In<typeof S.ChargeListQuery>) {
   const rows = await prisma.billingCharge.findMany({
@@ -477,7 +550,8 @@ async function insertLines(tx: Tx, invoiceId: string, sources: readonly LineSour
             serviceId: s.charge.serviceId,
             description: s.charge.description,
             hsnSac: s.charge.hsnSac,
-            qty: s.charge.qty,
+            // units given back before billing are not billed (A13 inpatient returns)
+            qty: s.charge.qty - s.charge.creditedQty,
             rate: n(s.charge.rate),
             gstRateBp: s.charge.gstRateBp,
           }

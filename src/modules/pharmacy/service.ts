@@ -104,10 +104,11 @@ async function planSale(input: SaleCart, seller: Seller, checkRx = true) {
         { path: at, message: 'Inactive' },
       ]);
     }
-    if (item.schedule === 'X') {
+    if (item.schedule === 'X' || item.schedule === 'NDPS') {
+      // controlled drugs go out only through the inpatient pharmacy (register + double sign, A13)
       throw unprocessable(
         'SCHEDULE_X_NOT_SUPPORTED',
-        `${item.name} is a Schedule X drug; its register is not available yet.`,
+        `${item.name} is a ${item.schedule === 'X' ? 'Schedule X' : 'NDPS'} drug: it is issued only to inpatients.`,
         [{ path: at, message: 'Schedule X' }],
       );
     }

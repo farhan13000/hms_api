@@ -242,7 +242,10 @@ export const RxItem = registry.register(
     stockItemId: Uuid.nullable(),
     drugName: z.string(),
     genericName: z.string().nullable(),
-    schedule: z.enum(['NONE', 'H', 'H1', 'X']).nullable().openapi({ description: 'From the item master' }),
+    schedule: z
+      .enum(['NONE', 'H', 'H1', 'X', 'NDPS'])
+      .nullable()
+      .openapi({ description: 'From the item master' }),
     dose: z.string(),
     frequency: z.string(),
     perDay: z.number().nullable().openapi({ description: 'Units a day; null for SOS / STAT' }),
@@ -287,7 +290,7 @@ export const DrugList = registry.register(
         genericName: z.string().nullable(),
         form: z.string().nullable(),
         strength: z.string().nullable(),
-        schedule: z.enum(['NONE', 'H', 'H1', 'X']),
+        schedule: z.enum(['NONE', 'H', 'H1', 'X', 'NDPS']),
       }),
     ),
   }),

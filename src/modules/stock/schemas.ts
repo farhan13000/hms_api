@@ -37,10 +37,23 @@ const Mobile = z
   .trim()
   .regex(/^[6-9]\d{9}$/, '10-digit mobile number');
 
-export const Schedule = z
-  .enum(['NONE', 'H', 'H1', 'X'])
-  .openapi({ description: 'Drug schedule: H / H1 need a prescription; H1 goes to the H1 register' });
-export const LedgerType = z.enum(['PURCHASE', 'PURCHASE_RETURN', 'SALE', 'RETURN', 'ADJUST', 'EXPIRE']);
+export const Schedule = z.enum(['NONE', 'H', 'H1', 'X', 'NDPS']).openapi({
+  description:
+    'Drug schedule: H / H1 need a prescription; H1 goes to the H1 register; X / NDPS are controlled (inpatient only, register with a double sign)',
+});
+export const LedgerType = z.enum([
+  'PURCHASE',
+  'PURCHASE_RETURN',
+  'SALE',
+  'RETURN',
+  'ADJUST',
+  'EXPIRE',
+  'ISSUE',
+  'TRANSFER_OUT',
+  'TRANSFER_IN',
+  'WARD_USE',
+  'WASTAGE',
+]);
 export const GrnStatus = z.enum(['DRAFT', 'FINAL', 'CANCELLED']);
 
 export const IdParams = z.object({ id: Uuid });
@@ -330,6 +343,7 @@ export const LedgerEntry = registry.register(
   'StockLedgerEntry',
   z.object({
     id: Uuid,
+    storeId: Uuid,
     batchId: Uuid,
     batchNo: z.string(),
     itemId: Uuid,
@@ -347,9 +361,13 @@ export const LedgerQuery = z
   .object({
     itemId: Uuid.optional(),
     batchId: Uuid.optional(),
+    storeId: Uuid.optional().openapi({ description: 'One store only (e.g. a ward floor-stock store)' }),
     limit: z.coerce.number().int().min(1).max(500).default(100),
   })
-  .refine((q) => !!q.itemId || !!q.batchId, { message: 'Give itemId or batchId', path: ['itemId'] });
+  .refine((q) => !!q.itemId || !!q.batchId || !!q.storeId, {
+    message: 'Give itemId, batchId or storeId',
+    path: ['itemId'],
+  });
 
 // ---- reports ----------------------------------------------------------------------------------------------------
 const BatchRow = z.object({
@@ -361,6 +379,7 @@ const BatchRow = z.object({
   qty: z.number().int(),
 });
 export const StockQuery = z.object({
+  storeId: Uuid.optional().openapi({ description: 'Left out: the main store' }),
   search: z.string().trim().max(100).optional(),
   includeEmpty: z
     .enum(['true', 'false'])

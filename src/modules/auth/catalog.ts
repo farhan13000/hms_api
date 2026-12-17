@@ -98,6 +98,16 @@ export const PERMISSIONS = [
     sell: 'Sell medicines',
     return: 'Take medicine returns',
     discount: 'Give pharmacy discounts',
+    'ip.view': 'View the inpatient pharmacy worklist, issues, indents, returns and stores',
+    'ip.verify': 'Verify inpatient medication orders or query the doctor',
+    'ip.dispense':
+      'Pick, check, dispatch and resolve inpatient issues, indents and transfers; run the cart fill',
+    'indent.create': 'Raise ward indents (floor stock, crash cart) and set par levels',
+    'indent.receive': 'Receive pharmacy deliveries on the ward',
+    'ward.use': 'Record medicines given from ward floor stock',
+    'return.request': 'Send unused medicines back to the pharmacy',
+    'store.manage': 'Manage pharmacy stores (ward floor stock, satellites)',
+    'register.view': 'View the controlled drug registers (H1, X, NDPS)',
   }),
   ...P('stock', {
     view: 'View stock',
@@ -217,6 +227,11 @@ const NURSE = [
   'er.triage',
   'icu.view',
   'icu.chart.write',
+  // inpatient pharmacy (A13): see deliveries for the ward, receive them, record floor-stock use, send returns
+  'pharmacy.ip.view',
+  'pharmacy.indent.receive',
+  'pharmacy.ward.use',
+  'pharmacy.return.request',
 ];
 
 /** Default permissions per role; "module.*" means every permission of that module. */
@@ -258,6 +273,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<Exclude<RoleCode, 'ADMIN'>, string
     'ipd.gender.override',
     'stock.view',
     'procurement.indent.create',
+    'pharmacy.indent.create',
   ],
   CASHIER: ['patient.view', 'opd.view', 'billing.view', 'billing.create', 'billing.collect', 'pharmacy.view'],
   BILLING_EXECUTIVE: [
@@ -285,6 +301,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<Exclude<RoleCode, 'ADMIN'>, string
     'stock.view',
     'stock.master',
     'stock.receive',
+    'stock.transfer',
     'billing.view',
     'billing.collect',
   ],

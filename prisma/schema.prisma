@@ -766,32 +766,55 @@ enum BillingShiftStatus {
 /// A charge waiting to be billed (spec charge_line), e.g. the OPD consultation fee from check-in.
 /// source_module + source_ref is unique, so a retried event never charges twice.
 model BillingCharge {
-  id           String               @id @default(uuid(7)) @db.Uuid
-  patientId    String               @map("patient_id") @db.Uuid
-  visitId      String?              @map("visit_id") @db.Uuid
-  serviceId    String?              @map("service_id") @db.Uuid
+  id           String                @id @default(uuid(7)) @db.Uuid
+  patientId    String                @map("patient_id") @db.Uuid
+  visitId      String?               @map("visit_id") @db.Uuid
+  serviceId    String?               @map("service_id") @db.Uuid
   description  String
   qty          Int
-  rate         BigInt               @map("rate_paise")
-  gstRateBp    Int                  @default(0) @map("gst_rate_bp")
-  hsnSac       String?              @map("hsn_sac")
+  rate         BigInt                @map("rate_paise")
+  gstRateBp    Int                   @default(0) @map("gst_rate_bp")
+  hsnSac       String?               @map("hsn_sac")
   /// e.g. OPD; with source_ref (e.g. the visit id) unique
-  sourceModule String               @map("source_module")
-  sourceRef    String               @map("source_ref")
-  status       BillingChargeStatus  @default(OPEN)
-  invoiceId    String?              @map("invoice_id") @db.Uuid
-  invoice      BillingInvoice?      @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
-  cancelReason String?              @map("cancel_reason")
-  createdById  String?              @map("created_by_id") @db.Uuid
-  createdAt    DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt    DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+  sourceModule String                @map("source_module")
+  sourceRef    String                @map("source_ref")
+  status       BillingChargeStatus   @default(OPEN)
+  /// units given back before billing (inpatient pharmacy returns, A13); the bill takes qty - credited_qty
+  creditedQty  Int                   @default(0) @map("credited_qty")
+  invoiceId    String?               @map("invoice_id") @db.Uuid
+  invoice      BillingInvoice?       @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  cancelReason String?               @map("cancel_reason")
+  createdById  String?               @map("created_by_id") @db.Uuid
+  createdAt    DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
   lines        BillingInvoiceLine[]
+  credits      BillingChargeCredit[]
 
   @@unique([sourceModule, sourceRef])
   @@index([patientId, status])
   @@index([visitId])
   @@index([invoiceId])
   @@map("billing_charges")
+}
+
+/// Units of an open charge given back (A13 inpatient pharmacy return). source_module + source_ref is unique, so a
+/// return line is credited exactly once however often it is retried.
+model BillingChargeCredit {
+  id           String        @id @default(uuid(7)) @db.Uuid
+  chargeId     String        @map("charge_id") @db.Uuid
+  charge       BillingCharge @relation(fields: [chargeId], references: [id], onDelete: Restrict)
+  qty          Int
+  /// qty x the charge's rate (before GST)
+  amount       BigInt        @map("amount_paise")
+  sourceModule String        @map("source_module")
+  sourceRef    String        @map("source_ref")
+  reason       String
+  createdById  String        @map("created_by_id") @db.Uuid
+  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([sourceModule, sourceRef])
+  @@index([chargeId])
+  @@map("billing_charge_credits")
 }
 
 /// A bill. The number is given at finalize (gapless, OP/26-27/0000001 or PH/26-27/0000001 for the pharmacy);
@@ -1030,6 +1053,8 @@ enum StockSchedule {
   H
   H1
   X
+  /// narcotic / psychotropic (NDPS Act): register with a double sign, like Schedule X (A13)
+  NDPS
 }
 
 enum StockLedgerType {
@@ -1040,6 +1065,25 @@ enum StockLedgerType {
   RETURN
   ADJUST
   EXPIRE
+  /// inpatient pharmacy (A13): issued to a patient on the ward
+  ISSUE
+  /// store to store (indent / transfer): out of the sending store at dispatch, into the receiving one at receipt
+  TRANSFER_OUT
+  TRANSFER_IN
+  /// given to a patient from ward floor stock
+  WARD_USE
+  /// broken / spoilt controlled drug, recorded with a witness
+  WASTAGE
+}
+
+/// MAIN: the medical store (GRN, counter sales); WARD: a ward's floor stock; IP / OT / ICU / ER: satellite stores.
+enum StockStoreType {
+  MAIN
+  IP
+  WARD
+  OT
+  ICU
+  ER
 }
 
 enum StockGrnStatus {
@@ -1090,14 +1134,22 @@ model StockSupplier {
   @@map("stock_suppliers")
 }
 
-/// A place that holds stock. One main store for now (seeded); ward stores and transfers come later.
+/// A place that holds stock: the main store (seeded) plus ward floor stock and satellite stores (A13).
 model StockStore {
-  id        String   @id @default(uuid(7)) @db.Uuid
-  code      String   @unique
-  name      String
-  isMain    Boolean  @default(false) @map("is_main")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  id            String         @id @default(uuid(7)) @db.Uuid
+  code          String         @unique
+  name          String
+  isMain        Boolean        @default(false) @map("is_main")
+  type          StockStoreType @default(MAIN)
+  /// WARD stores: the IPD ward whose floor stock this is (no foreign key across modules)
+  wardId        String?        @map("ward_id") @db.Uuid
+  /// holds Schedule X / NDPS drugs (its own register)
+  hasControlled Boolean        @default(false) @map("has_controlled")
+  isActive      Boolean        @default(true) @map("is_active")
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
+  @@index([wardId])
   @@map("stock_stores")
 }
 
@@ -1363,6 +1415,252 @@ model PharmacyH1Register {
   @@index([at])
   @@index([itemId, at])
   @@map("pharmacy_h1_register")
+}
+
+// ================================================================================================================
+// M05 inpatient pharmacy (A13): order verification, issues to wards (patient-wise, daily cart fill), ward indents
+// and store transfers, ward / discharge returns, controlled drug register details. Orders, admissions and wards
+// are read through the emr / ipd services (no foreign keys across modules); stock moves only through stock's
+// moveStock.
+// ================================================================================================================
+
+enum PharmacyReviewStatus {
+  VERIFIED
+  /// a question to the doctor is open; the order cannot be dispensed until it is verified
+  QUERY
+}
+
+/// The pharmacist's decision on one inpatient medication order (emr_orders.id).
+model PharmacyOrderReview {
+  orderId      String               @id @map("order_id") @db.Uuid
+  admissionId  String               @map("admission_id") @db.Uuid
+  patientId    String               @map("patient_id") @db.Uuid
+  status       PharmacyReviewStatus
+  /// the stock item dispensed for it (the order's own item, or the one the pharmacist mapped a generic to)
+  itemId       String?              @map("item_id") @db.Uuid
+  /// stock units (tablets, vials …) per dose given
+  unitsPerDose Int                  @default(1) @map("units_per_dose")
+  /// intervention / verification note
+  note         String               @default("")
+  queryText    String?              @map("query_text")
+  answerText   String?              @map("answer_text")
+  answeredById String?              @map("answered_by_id") @db.Uuid
+  answeredAt   DateTime?            @map("answered_at") @db.Timestamptz(3)
+  reviewedById String               @map("reviewed_by_id") @db.Uuid
+  reviewedAt   DateTime             @map("reviewed_at") @db.Timestamptz(3)
+  createdAt    DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([admissionId])
+  @@map("pharmacy_order_reviews")
+}
+
+/// PATIENT: verified orders for one patient (STAT / new); CART_FILL: the daily 24-hour supply for one patient;
+/// FLOOR_STOCK / CRASH_CART: a ward's own stock; TRANSFER: store to store.
+enum PharmacyIndentType {
+  PATIENT
+  CART_FILL
+  FLOOR_STOCK
+  CRASH_CART
+  TRANSFER
+}
+
+enum PharmacyIndentStatus {
+  RAISED
+  PICKED
+  CHECKED
+  DISPATCHED
+  RECEIVED
+  /// received with something missing (see the picks' received_qty); the pharmacy resolves it
+  PARTIAL
+  CANCELLED
+}
+
+enum PharmacyPriority {
+  STAT
+  URGENT
+  ROUTINE
+}
+
+/// One delivery from a pharmacy store: RAISED → PICKED → CHECKED → DISPATCHED → RECEIVED / PARTIAL.
+model PharmacyIndent {
+  id             String               @id @default(uuid(7)) @db.Uuid
+  indentNo       String               @unique @map("indent_no")
+  type           PharmacyIndentType
+  status         PharmacyIndentStatus @default(RAISED)
+  priority       PharmacyPriority     @default(ROUTINE)
+  fromStoreId    String               @map("from_store_id") @db.Uuid
+  /// FLOOR_STOCK / CRASH_CART / TRANSFER: the receiving store
+  toStoreId      String?              @map("to_store_id") @db.Uuid
+  wardId         String?              @map("ward_id") @db.Uuid
+  /// PATIENT / CART_FILL
+  admissionId    String?              @map("admission_id") @db.Uuid
+  patientId      String?              @map("patient_id") @db.Uuid
+  /// CART_FILL: the day the supply starts (one per admission per day)
+  cartFillDate   DateTime?            @map("cart_fill_date") @db.Date
+  note           String               @default("")
+  raisedById     String               @map("raised_by_id") @db.Uuid
+  pickedById     String?              @map("picked_by_id") @db.Uuid
+  pickedAt       DateTime?            @map("picked_at") @db.Timestamptz(3)
+  checkedById    String?              @map("checked_by_id") @db.Uuid
+  checkedAt      DateTime?            @map("checked_at") @db.Timestamptz(3)
+  dispatchedById String?              @map("dispatched_by_id") @db.Uuid
+  dispatchedAt   DateTime?            @map("dispatched_at") @db.Timestamptz(3)
+  /// Schedule X / NDPS issue: the second pharmacist who signed (spec BR-08)
+  witnessById    String?              @map("witness_by_id") @db.Uuid
+  receivedById   String?              @map("received_by_id") @db.Uuid
+  receivedAt     DateTime?            @map("received_at") @db.Timestamptz(3)
+  cancelReason   String?              @map("cancel_reason")
+  createdAt      DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+  lines          PharmacyIndentLine[]
+  picks          PharmacyIndentPick[]
+
+  @@unique([admissionId, cartFillDate])
+  @@index([status, priority])
+  @@index([wardId, status])
+  @@index([admissionId])
+  @@map("pharmacy_indents")
+}
+
+model PharmacyIndentLine {
+  id        String               @id @default(uuid(7)) @db.Uuid
+  indentId  String               @map("indent_id") @db.Uuid
+  indent    PharmacyIndent       @relation(fields: [indentId], references: [id], onDelete: Restrict)
+  itemId    String               @map("item_id") @db.Uuid
+  /// PATIENT / CART_FILL: the medication order it supplies
+  orderId   String?              @map("order_id") @db.Uuid
+  qty       Int
+  sortOrder Int                  @map("sort_order")
+  picks     PharmacyIndentPick[]
+
+  @@index([indentId])
+  @@index([orderId])
+  @@map("pharmacy_indent_lines")
+}
+
+enum PharmacyPickResolution {
+  /// the missing units were found in the pharmacy: back into its stock
+  RESTOCKED
+  /// not found: recorded with a reason (no stock change; they left at dispatch)
+  LOST
+}
+
+/// The batch and quantity picked for a line (a line may split over batches). Patient issues are charged per pick
+/// on receipt (billing source PHARMACY_IP + pick id) and returned per pick.
+model PharmacyIndentPick {
+  id            String                  @id @default(uuid(7)) @db.Uuid
+  indentId      String                  @map("indent_id") @db.Uuid
+  indent        PharmacyIndent          @relation(fields: [indentId], references: [id], onDelete: Restrict)
+  lineId        String                  @map("line_id") @db.Uuid
+  line          PharmacyIndentLine      @relation(fields: [lineId], references: [id], onDelete: Restrict)
+  itemId        String                  @map("item_id") @db.Uuid
+  batchId       String                  @map("batch_id") @db.Uuid
+  qty           Int
+  receivedQty   Int?                    @map("received_qty")
+  resolution    PharmacyPickResolution?
+  resolveReason String?                 @map("resolve_reason")
+  resolvedById  String?                 @map("resolved_by_id") @db.Uuid
+  resolvedAt    DateTime?               @map("resolved_at") @db.Timestamptz(3)
+  /// units accepted back on returns (never more than received)
+  returnedQty   Int                     @default(0) @map("returned_qty")
+  returnLines   PharmacyIpReturnLine[]
+
+  @@index([indentId])
+  @@index([lineId])
+  @@index([batchId])
+  @@map("pharmacy_indent_picks")
+}
+
+enum PharmacyReturnKind {
+  WARD
+  DISCHARGE
+}
+
+enum PharmacyReturnStatus {
+  REQUESTED
+  ACCEPTED
+  REJECTED
+}
+
+enum PharmacyReturnCondition {
+  /// sealed / strip intact: back on the shelf
+  RESALEABLE
+  QUARANTINE
+  DAMAGED
+}
+
+/// Unused medicines sent back from the ward (spec W6, F7): the nurse asks, the pharmacist accepts line by line.
+model PharmacyIpReturn {
+  id            String                 @id @default(uuid(7)) @db.Uuid
+  returnNo      String                 @unique @map("return_no")
+  kind          PharmacyReturnKind
+  status        PharmacyReturnStatus   @default(REQUESTED)
+  admissionId   String                 @map("admission_id") @db.Uuid
+  patientId     String                 @map("patient_id") @db.Uuid
+  reason        String
+  requestedById String                 @map("requested_by_id") @db.Uuid
+  decidedById   String?                @map("decided_by_id") @db.Uuid
+  decidedAt     DateTime?              @map("decided_at") @db.Timestamptz(3)
+  rejectReason  String?                @map("reject_reason")
+  /// before GST, what billing credited
+  credit        BigInt                 @default(0) @map("credit_paise")
+  createdAt     DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
+  lines         PharmacyIpReturnLine[]
+
+  @@index([admissionId, status])
+  @@index([status, kind])
+  @@map("pharmacy_ip_returns")
+}
+
+model PharmacyIpReturnLine {
+  id          String                   @id @default(uuid(7)) @db.Uuid
+  returnId    String                   @map("return_id") @db.Uuid
+  ret         PharmacyIpReturn         @relation(fields: [returnId], references: [id], onDelete: Restrict)
+  pickId      String                   @map("pick_id") @db.Uuid
+  pick        PharmacyIndentPick       @relation(fields: [pickId], references: [id], onDelete: Restrict)
+  itemId      String                   @map("item_id") @db.Uuid
+  batchId     String                   @map("batch_id") @db.Uuid
+  qty         Int
+  acceptedQty Int?                     @map("accepted_qty")
+  condition   PharmacyReturnCondition?
+
+  @@index([returnId])
+  @@index([pickId])
+  @@map("pharmacy_ip_return_lines")
+}
+
+/// The fixed floor stock a store keeps of an item (imprest, spec W5): the shortfall is indented.
+model PharmacyParLevel {
+  storeId     String   @map("store_id") @db.Uuid
+  itemId      String   @map("item_id") @db.Uuid
+  parQty      Int      @map("par_qty")
+  updatedById String   @map("updated_by_id") @db.Uuid
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@id([storeId, itemId])
+  @@map("pharmacy_par_levels")
+}
+
+/// Register details of a controlled drug movement (spec D5): who it was for, who signed and witnessed. The register
+/// itself is read from the stock ledger (same ref_type + ref_id), so its balance is always the stock.
+/// Append-only (trigger).
+model PharmacyControlledEntry {
+  id              String   @id @default(uuid(7)) @db.Uuid
+  refType         String   @map("ref_type")
+  refId           String   @map("ref_id")
+  patientId       String?  @map("patient_id") @db.Uuid
+  patientName     String?  @map("patient_name")
+  ward            String?
+  prescriberName  String?  @map("prescriber_name")
+  prescriberRegNo String?  @map("prescriber_reg_no")
+  signById        String   @map("sign_by_id") @db.Uuid
+  witnessById     String?  @map("witness_by_id") @db.Uuid
+  remarks         String?
+  at              DateTime @default(now()) @db.Timestamptz(3)
+
+  @@unique([refType, refId])
+  @@map("pharmacy_controlled_entries")
 }
 
 // ---------------------------------------------------------------------------------------------

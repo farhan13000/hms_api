@@ -16,6 +16,13 @@ export const DOC_TYPES = {
   ADMISSION: { prefix: 'IP', label: 'IPD admission (IP number)', padding: 6, shortFy: false },
   TRANSFER: { prefix: 'TRF', label: 'IPD bed / ward transfer', padding: 6, shortFy: false },
   ORDER: { prefix: 'ORD', label: 'Inpatient doctor order', padding: 6, shortFy: false },
+  INDENT: {
+    prefix: 'IND',
+    label: 'Pharmacy issue / ward indent / store transfer',
+    padding: 6,
+    shortFy: false,
+  },
+  IP_RETURN: { prefix: 'RET', label: 'Medicines returned from a ward', padding: 6, shortFy: false },
 } as const;
 export type DocType = keyof typeof DOC_TYPES;
 export const DOC_TYPE_KEYS = Object.keys(DOC_TYPES) as [DocType, ...DocType[]];

@@ -6,7 +6,7 @@
 // at the same moment both try it, the database lets one through and the other finds no row (409 INSUFFICIENT_STOCK).
 // The CHECK (qty >= 0) in the migration is the last guard behind it.
 import type { z } from 'zod';
-import { Prisma, type StockLedgerType } from '../../generated/prisma/client.js';
+import { Prisma, type StockLedgerType, type StockStoreType } from '../../generated/prisma/client.js';
 import { audit } from '../../lib/audit.js';
 import { AppError, conflict, notFound, unprocessable } from '../../lib/errors.js';
 import { newId } from '../../lib/ids.js';
@@ -51,6 +51,182 @@ export async function mainStoreId(db: Tx = prisma): Promise<string> {
   const s = await db.stockStore.findFirst({ where: { isMain: true }, select: { id: true } });
   if (!s) throw conflict('STORE_NOT_CONFIGURED', 'The main store is missing: run the seed.');
   return s.id;
+}
+
+type StoreRow = Prisma.StockStoreGetPayload<object>;
+const toStore = (r: StoreRow) => ({
+  id: r.id,
+  code: r.code,
+  name: r.name,
+  type: r.type,
+  isMain: r.isMain,
+  wardId: r.wardId,
+  hasControlled: r.hasControlled,
+  isActive: r.isActive,
+  createdAt: iso(r.createdAt),
+});
+export type StoreView = ReturnType<typeof toStore>;
+export type StoreInput = {
+  code: string;
+  name: string;
+  type: Exclude<StockStoreType, 'MAIN'>;
+  wardId?: string | null | undefined;
+  hasControlled: boolean;
+};
+export type StoreChange = {
+  name?: string | undefined;
+  hasControlled?: boolean | undefined;
+  isActive?: boolean | undefined;
+};
+const storeNotFound = () => notFound('STORE_NOT_FOUND', 'Store not found.');
+
+/** Stores (main first, then by code); a ward's floor stock store with wardId. */
+export async function listStores(
+  q: { type?: StockStoreType | undefined; wardId?: string | undefined; active?: boolean | undefined } = {},
+) {
+  const rows = await prisma.stockStore.findMany({
+    where: {
+      ...(q.type ? { type: q.type } : {}),
+      ...(q.wardId ? { wardId: q.wardId } : {}),
+      ...(q.active !== undefined ? { isActive: q.active } : {}),
+    },
+    orderBy: [{ isMain: 'desc' }, { code: 'asc' }],
+  });
+  return rows.map(toStore);
+}
+
+export async function storesByIds(ids: readonly string[], db: Tx = prisma) {
+  if (!ids.length) return new Map<string, StoreView>();
+  const rows = await db.stockStore.findMany({ where: { id: { in: [...new Set(ids)] } } });
+  return new Map(rows.map((r) => [r.id, toStore(r)]));
+}
+
+export async function getStore(id: string, db: Tx = prisma): Promise<StoreView> {
+  const r = await db.stockStore.findUnique({ where: { id } });
+  if (!r) throw storeNotFound();
+  return toStore(r);
+}
+
+/** A new ward floor-stock or satellite store (the main store is seeded). One active store per ward. */
+export async function createStore(input: StoreInput, meta: Meta) {
+  const wardId = input.type === 'WARD' ? (input.wardId ?? null) : null;
+  if (input.type === 'WARD' && !wardId) {
+    throw unprocessable('VALIDATION_FAILED', 'A ward store needs its ward.', [
+      { path: 'body.wardId', message: 'Required for a ward store' },
+    ]);
+  }
+  try {
+    return await prisma.$transaction(async (tx) => {
+      if (wardId && (await tx.stockStore.findFirst({ where: { wardId, isActive: true } }))) {
+        throw conflict('WARD_STORE_EXISTS', 'This ward already has a floor-stock store.');
+      }
+      const row = await tx.stockStore.create({
+        data: {
+          code: input.code.trim().toUpperCase(),
+          name: input.name.trim(),
+          type: input.type,
+          wardId,
+          hasControlled: input.hasControlled,
+        },
+      });
+      await audit(tx, {
+        ...meta,
+        action: 'create',
+        entity: 'stock_store',
+        entityId: row.id,
+        after: toStore(row),
+      });
+      return toStore(row);
+    });
+  } catch (err) {
+    if (isUnique(err)) throw conflict('CODE_EXISTS', 'A store with this code already exists.');
+    throw err;
+  }
+}
+
+export async function updateStore(id: string, input: StoreChange, meta: Meta) {
+  return prisma.$transaction(async (tx) => {
+    const before = await tx.stockStore.findUnique({ where: { id } });
+    if (!before) throw storeNotFound();
+    if (before.isMain && input.isActive === false) {
+      throw conflict('MAIN_STORE', 'The main store cannot be deactivated.');
+    }
+    const row = await tx.stockStore.update({
+      where: { id },
+      data: {
+        ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+        ...(input.hasControlled !== undefined ? { hasControlled: input.hasControlled } : {}),
+        ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+      },
+    });
+    await audit(tx, {
+      ...meta,
+      action: 'update',
+      entity: 'stock_store',
+      entityId: id,
+      before: toStore(before),
+      after: toStore(row),
+    });
+    return toStore(row);
+  });
+}
+
+/** Units of each item a store holds (all batches), for par-level shortfalls. */
+export async function storeItemQty(
+  storeId: string,
+  itemIds: readonly string[],
+): Promise<Map<string, number>> {
+  if (!itemIds.length) return new Map();
+  const rows = await prisma.stockBalance.groupBy({
+    by: ['itemId'],
+    where: { storeId, itemId: { in: [...itemIds] } },
+    _sum: { qty: true },
+  });
+  return new Map(rows.map((r) => [r.itemId, r._sum.qty ?? 0]));
+}
+
+export type RegisterLedgerRow = {
+  id: string;
+  storeId: string;
+  itemId: string;
+  batchId: string;
+  type: StockLedgerType;
+  qty: number;
+  /** the store's stock of the item (all batches) right after this row */
+  itemBalance: number;
+  refType: string;
+  refId: string;
+  note: string | null;
+  byId: string;
+  at: Date;
+};
+
+/**
+ * The stock ledger of some items, with the running balance per store x item (all batches) after each row: the
+ * controlled drug registers are read from here, so a register balance is always the stock (spec W8). The running
+ * sum is taken over the item's whole history (window function), then the date range is applied.
+ */
+export async function itemLedgerWithBalance(q: {
+  itemIds: readonly string[];
+  storeId?: string | undefined;
+  from: Date;
+  to: Date;
+}): Promise<RegisterLedgerRow[]> {
+  if (!q.itemIds.length) return [];
+  const store = q.storeId ?? null;
+  const rows = await prisma.$queryRaw<RegisterLedgerRow[]>`
+    SELECT * FROM (
+      SELECT id, store_id AS "storeId", item_id AS "itemId", batch_id AS "batchId", type::text AS type, qty,
+             (SUM(qty) OVER (PARTITION BY store_id, item_id ORDER BY at, id))::int AS "itemBalance",
+             ref_type AS "refType", ref_id AS "refId", note, by_id AS "byId", at
+      FROM stock_ledger
+      WHERE item_id = ANY(${[...q.itemIds]}::uuid[])
+        AND (${store}::uuid IS NULL OR store_id = ${store}::uuid)
+    ) r
+    WHERE r.at >= ${q.from} AND r.at < ${q.to}
+    ORDER BY r.at, r.id
+    LIMIT 5000`;
+  return rows;
 }
 
 // ================================================================================================================
@@ -163,6 +339,12 @@ export async function itemsByIds(ids: readonly string[], db: Tx = prisma) {
   if (!ids.length) return new Map<string, StockItemView>();
   const rows = await db.stockItem.findMany({ where: { id: { in: [...new Set(ids)] } } });
   return new Map(rows.map((r) => [r.id, toItem(r)]));
+}
+
+/** Ids of the items of one schedule (the controlled drug registers, A13). */
+export async function itemIdsBySchedule(schedule: Prisma.StockItemWhereInput['schedule']): Promise<string[]> {
+  const rows = await prisma.stockItem.findMany({ where: { schedule }, select: { id: true } });
+  return rows.map((r) => r.id);
 }
 
 /** The item a scanned barcode or typed item code names, or null (MAR drug check, A12). */
@@ -865,6 +1047,7 @@ async function toLedger(rows: readonly LedgerRow[]) {
   const batches = await batchesByIds(rows.map((r) => r.batchId));
   return rows.map((r) => ({
     id: r.id,
+    storeId: r.storeId,
     batchId: r.batchId,
     batchNo: batches.get(r.batchId)?.batchNo ?? '-',
     itemId: r.itemId,
@@ -956,7 +1139,7 @@ export async function writeOffExpired(input: In<typeof S.WriteOff>, meta: Meta) 
 
 export async function listLedger(q: In<typeof S.LedgerQuery>) {
   const rows = await prisma.stockLedger.findMany({
-    where: { itemId: q.itemId, batchId: q.batchId },
+    where: { itemId: q.itemId, batchId: q.batchId, storeId: q.storeId },
     orderBy: [{ at: 'desc' }, { id: 'desc' }],
     take: q.limit,
   });
@@ -980,7 +1163,7 @@ const batchRow = (r: BalanceRow) => ({
 
 /** Stock by item with its batches (earliest expiry first). */
 export async function stockByItem(q: In<typeof S.StockQuery>) {
-  const store = await mainStoreId();
+  const store = q.storeId ?? (await mainStoreId());
   const where: Prisma.StockItemWhereInput = {
     ...(q.search
       ? {

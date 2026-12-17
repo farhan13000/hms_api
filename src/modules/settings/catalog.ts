@@ -93,6 +93,27 @@ export const SETTINGS = {
     description:
       'Lowest selling price allowed below MRP, as a discount in basis points (1000 = 10 % off MRP); needs pharmacy.discount',
   }),
+  'pharmacy.ipBufferDays': define({
+    schema: z.number().int().min(0).max(90),
+    default: 7,
+    description:
+      'Inpatient issues: a batch must stay in date this many days past the end of the course (spec FEFO rule 1)',
+  }),
+  'pharmacy.cartFillCutoff': define({
+    schema: Time24h,
+    default: '16:00',
+    description:
+      'Daily cart fill cut-off (IST): the 24-hour supply starts here; orders written after it go to the new-orders lane',
+  }),
+  'pharmacy.statTargetMinutes': define({
+    schema: z.object({
+      escalate: z.number().int().min(5).max(120),
+      target: z.number().int().min(10).max(240),
+    }),
+    default: { escalate: 20, target: 30 },
+    description:
+      'STAT orders: flagged for escalation after this many minutes, and the delivery target (spec BR-09)',
+  }),
   'emr.allergyClasses': define({
     schema: z.record(
       z.string().trim().toLowerCase().min(3).max(40),

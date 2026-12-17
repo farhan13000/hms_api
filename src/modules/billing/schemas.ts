@@ -63,8 +63,11 @@ export const Charge = registry.register(
     serviceId: Uuid.nullable(),
     description: z.string(),
     qty: z.number().int(),
+    creditedQty: z.number().int().openapi({
+      description: 'Units given back before billing (inpatient returns); the bill takes qty - creditedQty',
+    }),
     rate: Paise,
-    amount: Paise.openapi({ description: 'qty x rate, before discount and GST' }),
+    amount: Paise.openapi({ description: '(qty - creditedQty) x rate, before discount and GST' }),
     gstRateBp: z.number().int(),
     sourceModule: z.string().openapi({ example: 'OPD' }),
     sourceRef: z.string(),
