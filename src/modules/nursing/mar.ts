@@ -71,3 +71,14 @@ export async function cancelDosesFrom(tx: Tx, orderId: string, from: Date): Prom
 export async function anyDoseGiven(tx: Tx, orderId: string): Promise<boolean> {
   return (await tx.nursingMarDose.count({ where: { orderId, status: 'GIVEN' } })) > 0;
 }
+
+/** Doses given per order (inpatient pharmacy, A13: what is left on the ward = supplied - given - returned). */
+export async function givenDoseCounts(orderIds: readonly string[]): Promise<Map<string, number>> {
+  if (!orderIds.length) return new Map();
+  const rows = await prisma.nursingMarDose.groupBy({
+    by: ['orderId'],
+    where: { orderId: { in: [...orderIds] }, status: 'GIVEN' },
+    _count: { _all: true },
+  });
+  return new Map(rows.map((r) => [r.orderId, r._count._all]));
+}

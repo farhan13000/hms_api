@@ -396,6 +396,52 @@ export async function medicationOrderForMar(
   return forMar(row);
 }
 
+// ---- for the inpatient pharmacy (A13) ----------------------------------------------------------------------------
+
+export type MedicationOrderForPharmacy = MedicationOrderForMar & {
+  priority: OrderRow['priority'];
+  frequencyText: string;
+  durationDays: number | null;
+  instructions: string;
+  /** allergy / duplicate warnings shown to the doctor (the pharmacist sees them again) */
+  warnings: { type: string; message: string }[];
+  orderedById: string;
+  orderedAt: Date;
+};
+
+/**
+ * Medication orders for the pharmacy: by id, or of some admissions (running ones only with active).
+ * Oldest first, so a STAT lane built from them is in waiting order.
+ */
+export async function medicationOrdersForPharmacy(q: {
+  orderIds?: readonly string[];
+  admissionIds?: readonly string[];
+  activeOnly?: boolean;
+}): Promise<MedicationOrderForPharmacy[]> {
+  if ((q.orderIds && !q.orderIds.length) || (q.admissionIds && !q.admissionIds.length)) return [];
+  const rows = await prisma.emrOrder.findMany({
+    where: {
+      category: 'MEDICATION',
+      ...(q.orderIds ? { id: { in: [...q.orderIds] } } : {}),
+      ...(q.admissionIds ? { admissionId: { in: [...q.admissionIds] } } : {}),
+      ...(q.activeOnly ? { status: 'ACTIVE' } : {}),
+    },
+    include: orderInclude,
+    orderBy: { createdAt: 'asc' },
+    take: 2000,
+  });
+  return rows.map((o) => ({
+    ...forMar(o),
+    priority: o.priority,
+    frequencyText: o.medication!.frequency,
+    durationDays: o.medication!.durationDays,
+    instructions: o.medication!.instructions,
+    warnings: ((o.warnings ?? []) as RxWarning[]).map((w) => ({ type: w.type, message: w.message })),
+    orderedById: o.orderedById,
+    orderedAt: o.createdAt,
+  }));
+}
+
 /** "Vitals every N hours" from the doctor's running NURSING order with code VITALS, or null. */
 export async function vitalsOrderHours(admissionId: string): Promise<number | null> {
   const row = await prisma.emrOrder.findFirst({

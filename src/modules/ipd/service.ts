@@ -2106,7 +2106,7 @@ export type AdmissionForEmr = {
   dischargeType: AdmissionRow['dischargeType'];
   provisionalDiagnosis: string;
   mlc: boolean;
-  bed: { code: string; wardName: string } | null;
+  bed: { code: string; wardId: string; wardName: string } | null;
 };
 
 /** The admission an inpatient record belongs to (inside the caller's transaction when given). */
@@ -2130,7 +2130,7 @@ export async function admissionForEmr(id: string, db: Tx = prisma): Promise<Admi
     dischargeType: a.dischargeType,
     provisionalDiagnosis: a.provisionalDiagnosis,
     mlc: a.mlc,
-    bed: bed ? { code: bed.code, wardName: bed.ward.name } : null,
+    bed: bed ? { code: bed.code, wardId: bed.wardId, wardName: bed.ward.name } : null,
   };
 }
 
@@ -2151,7 +2151,7 @@ export async function activeAdmissionsForEmr(
     where: { id: { in: rows.flatMap((r) => (r.currentBedId ? [r.currentBedId] : [])) } },
     include: { ward: true },
   });
-  const bedOf = new Map(beds.map((b) => [b.id, { code: b.code, wardName: b.ward.name }]));
+  const bedOf = new Map(beds.map((b) => [b.id, { code: b.code, wardId: b.wardId, wardName: b.ward.name }]));
   return rows
     .map((a) => ({
       id: a.id,
@@ -2173,27 +2173,86 @@ export async function activeAdmissionsForEmr(
 }
 
 /**
- * The signed discharge summary clears the SUMMARY item of the discharge checklist, inside the signer's transaction.
- * Does nothing when the item is not on the checklist (or is already done).
+ * Another module's work clears one item of the discharge checklist, inside that module's transaction (the signed
+ * discharge summary clears SUMMARY, A12; the pharmacy's returns clearance clears PHARMACY, A13).
+ * Does nothing when discharge is not advised, the item is not on the checklist, or it is already done.
  */
-export async function markSummaryItemDone(tx: Tx, admissionId: string, meta: Meta): Promise<boolean> {
+export async function markChecklistItemDone(
+  tx: Tx,
+  admissionId: string,
+  item: 'SUMMARY' | 'PHARMACY',
+  note: string,
+  meta: Meta,
+): Promise<boolean> {
   const a = await lockAdmission(tx, admissionId);
   if (a.status !== 'DISCHARGE_ADVISED') return false;
   const before = await tx.ipdDischargeItem.findUnique({
-    where: { admissionId_item: { admissionId, item: 'SUMMARY' } },
+    where: { admissionId_item: { admissionId, item } },
   });
   if (!before || before.status === 'DONE') return false;
   await tx.ipdDischargeItem.update({
-    where: { admissionId_item: { admissionId, item: 'SUMMARY' } },
-    data: { status: 'DONE', note: 'Discharge summary signed', doneById: meta.actorId, doneAt: new Date() },
+    where: { admissionId_item: { admissionId, item } },
+    data: { status: 'DONE', note, doneById: meta.actorId, doneAt: new Date() },
   });
   await audit(tx, {
     ...meta,
     action: 'clear',
     entity: 'ipd_discharge_item',
     entityId: admissionId,
-    before: { item: 'SUMMARY', status: before.status },
-    after: { item: 'SUMMARY', status: 'DONE', note: 'Discharge summary signed' },
+    before: { item, status: before.status },
+    after: { item, status: 'DONE', note },
   });
   return true;
+}
+
+/** The signed discharge summary clears the SUMMARY item (see markChecklistItemDone). */
+export const markSummaryItemDone = (tx: Tx, admissionId: string, meta: Meta) =>
+  markChecklistItemDone(tx, admissionId, 'SUMMARY', 'Discharge summary signed', meta);
+
+/** Admissions by id with their current ward and bed, for other modules' lists (pharmacy worklist, A13). */
+export async function admissionBriefs(ids: readonly string[]) {
+  type Brief = {
+    id: string;
+    ipNo: string;
+    patientId: string;
+    status: AdmissionRow['status'];
+    ward: { id: string; code: string; name: string } | null;
+    bedCode: string | null;
+  };
+  if (!ids.length) return new Map<string, Brief>();
+  const rows = await prisma.ipdAdmission.findMany({
+    where: { id: { in: [...new Set(ids)] } },
+    select: { id: true, ipNo: true, patientId: true, status: true, currentBedId: true },
+  });
+  const beds = await prisma.ipdBed.findMany({
+    where: { id: { in: rows.flatMap((r) => (r.currentBedId ? [r.currentBedId] : [])) } },
+    include: { ward: { select: { id: true, code: true, name: true } } },
+  });
+  const bedOf = new Map(beds.map((b) => [b.id, b]));
+  return new Map(
+    rows.map((r): [string, Brief] => {
+      const bed = r.currentBedId ? bedOf.get(r.currentBedId) : undefined;
+      return [
+        r.id,
+        {
+          id: r.id,
+          ipNo: r.ipNo,
+          patientId: r.patientId,
+          status: r.status,
+          ward: bed ? bed.ward : null,
+          bedCode: bed ? bed.code : null,
+        },
+      ];
+    }),
+  );
+}
+
+/** Wards by id (code, name), for other modules' lists. */
+export async function wardsByIds(ids: readonly string[]) {
+  if (!ids.length) return new Map<string, { id: string; code: string; name: string }>();
+  const rows = await prisma.ipdWard.findMany({
+    where: { id: { in: [...new Set(ids)] } },
+    select: { id: true, code: true, name: true },
+  });
+  return new Map(rows.map((r) => [r.id, r]));
 }
