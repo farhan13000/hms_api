@@ -428,3 +428,55 @@ Also decided while building (no spec conflict):
 - **NEWS2** (RCP 2017, SpO2 scale 1) is stored when every parameter is present (°F converted to °C); the ward list
   shows the latest score, when vitals are next due, MAR doses due now / overdue, open tasks and the latest Morse /
   Braden levels.
+
+## A13 · M05 inpatient pharmacy (17-12-2026)
+
+- **One document for every delivery**: `pharmacy_indents` (spec indent entity) with type PATIENT (verified orders for
+  one patient), CART_FILL (the daily 24-hour supply, one per admission per day: unique (admission, day)),
+  FLOOR_STOCK / CRASH_CART (a ward's own stock) and TRANSFER (store to store). Steps RAISED → PICKED → CHECKED →
+  DISPATCHED → RECEIVED / PARTIAL; every step is an `UPDATE … WHERE status IN (…)`, so two clicks cannot both win.
+  Picks (batch × qty per line) are only a plan until dispatch (nothing is reserved; a re-pick replaces them); dispatch
+  takes the stock and answers 409 INSUFFICIENT_STOCK if it has gone.
+- **Stock moves**: dispatch = ISSUE (patient) or TRANSFER_OUT (store) out of the sending store; receipt = TRANSFER_IN
+  into the receiving store (stock in transit is "dispatched, not received"); missing units are resolved by the pharmacy
+  as RESTOCKED (RETURN into the sending store) or LOST (recorded, no stock change: they left at dispatch). Floor-stock
+  use = WARD_USE out of the ward store; resaleable returns = RETURN into the store they came from. All through
+  `moveStock`.
+- **Stores**: `stock_stores` gained `type` (MAIN / IP / WARD / OT / ICU / ER), `ward_id` (WARD only, CHECK; one active
+  store per ward), `has_controlled`, `is_active`. Ward stores never send stock; the main store is the default sender.
+  Par levels per store × item; `from-par` indents the shortfall.
+- **Verification** (spec BR-03): `pharmacy_order_reviews` per EMR medication order: VERIFIED (stock item to dispense
+  - units per dose) or QUERY (question to the doctor; the doctor answers with `emr.write`; the order cannot be issued
+    until verified again). Units per dose default to the dose for counted units (tab, cap, vial, amp …, rounded up), else
+  1. Unverified orders cannot be issued (409 RX_NOT_VERIFIED) and are skipped by the cart fill.
+- **FEFO for inpatients**: a batch must stay in date `pharmacy.ipBufferDays` (7) past the course end (or past today
+  for an open order), spec FEFO rule 1; a chosen batch that does not is 422 EXPIRY_BEFORE_COURSE_END, FEFO skips it.
+- **Cart fill**: window = the day's `pharmacy.cartFillCutoff` (16:00 IST) for 24 hours; doses from the same MAR
+  schedule rule the nursing module uses (`marSchedule`), so pharmacy and MAR agree; quantity = doses × units per dose −
+  what is still on the ward (received − doses given × units per dose − returned). PRN and STAT orders are not in the
+  cart fill (STAT goes as its own issue).
+- **Worklist**: STAT lane = running STAT orders never issued, longest waiting first, with `escalate` at
+  `pharmacy.statTargetMinutes.escalate` (20) and `overTarget` past `.target` (30); new lane = other running orders never
+  issued; plus cart fills, floor stock / transfers and patient issues in progress.
+- **High-alert check** (BR-20): an indent with a high-risk order (or an item named in `emr.highRiskDrugs`) is checked
+  by someone other than the picker (403 SAME_PERSON).
+- **Charges**: a patient issue is charged when the ward receives it, for what arrived: one charge per pick (billing
+  `addCharge`, source PHARMACY_IP + pick id, so a retry never charges twice), at the batch MRP with GST worked back
+  (`rateFromMrp`, half up to the paisa: the same rule a pharmacy bill line uses). Floor-stock use for a patient is
+  charged per batch. No admission column on charges yet (as for IPD_VISIT, open question 55).
+- **Returns credited exactly once**: billing `creditCharge` writes a `billing_charge_credits` row (source unique =
+  the return line) and raises `credited_qty` on the open charge (CHECK credited ≤ qty; fully credited = CANCELLED);
+  a bill takes qty − credited. A charge already on a bill answers 409 CHARGE_BILLED (credit note route, A14). Every
+  accepted unit is credited, whatever its condition; only RESALEABLE goes back to stock (no quarantine store yet).
+  `returned_qty` on the pick never exceeds `received_qty` (guarded UPDATE + CHECK).
+- **Pharmacy clearance**: the PHARMACY discharge checklist item is cleared by `POST …/clear` or automatically when a
+  DISCHARGE return is accepted and nothing else is waiting (no other requested return, no patient issue not received
+  or resolved). `ipd.markChecklistItemDone` replaces the summary-only helper.
+- **Controlled drugs**: StockSchedule gained NDPS. The registers (H1 / X / NDPS) are read from the stock ledger with a
+  running sum per store × drug (window function), so the balance is the stock by construction; patient, ward,
+  prescriber and signs come from `pharmacy_controlled_entries` (append-only, keyed by the ledger's ref) or, for counter
+  sales, the A08 H1 register. Dispatch, returns and wastage of Schedule X / NDPS need a witness (another user with
+  `pharmacy.ip.dispense`, `auth.verifyWitness`). X / NDPS stay refused at the counter (OP sale).
+- **Permissions**: new `pharmacy.ip.view / ip.verify / ip.dispense / indent.create / indent.receive / ward.use /
+return.request / store.manage / register.view`; NURSE gets ip.view, indent.receive, ward.use, return.request;
+  WARD_SISTER also indent.create; PHARMACIST (pharmacy.*) also `stock.transfer`.
