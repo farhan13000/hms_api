@@ -480,3 +480,49 @@ Also decided while building (no spec conflict):
 - **Permissions**: new `pharmacy.ip.view / ip.verify / ip.dispense / indent.create / indent.receive / ward.use /
 return.request / store.manage / register.view`; NURSE gets ip.view, indent.receive, ward.use, return.request;
   WARD_SISTER also indent.create; PHARMACIST (pharmacy.*) also `stock.transfer`.
+
+## A14 · M08 inpatient billing (19-12-2026)
+
+- **One account per admission, made on first use**: `billing_ip_accounts` (unique admission). The billing desk list,
+  the by-admission read and the daily run create missing accounts, so ipd does not call billing (no import cycle:
+  billing reads ipd, never the other way). Account status OPEN → FINALISED → SETTLED; reopen goes back to OPEN.
+- **Charges know their stay** (closes open question 55): `billing_charges.admission_id`. Pharmacy issues / ward use and
+  consultant visits pass it; the migration links older inpatient charges by patient and stay dates. The OPD counter
+  lists and claims only charges without a stay; inpatient bills change only from the account (409 INPATIENT_BILL).
+- **Daily bed / nursing charges by "catch-up", not a timer**: there is no scheduler before D01, so every read of an
+  account (and `POST /billing/ip-accounts/daily-charges/run`) adds the days not charged yet. A day is charged once
+  it is over (midnight census); day 1 is the admission day; the discharge day only with
+  `billing.ip.chargeDischargeDay`. The bed category is the bed held at the end of the day. Each charge's source is
+  admission:date:service, unique; the days already charged are read first, so a repeat writes nothing (no audit
+  noise); two runs at once are kept apart by the unique source. A reversed (waived) day stays reversed.
+- **Tariffs**: service × bed category (or any) × company (or any) × dates; the most specific row wins, then the newest;
+  without a row the rate-list price. Bed and nursing are rate-list services named by settings (`IP-BED`,
+  `IP-NURSING`, seeded at ₹1,000 / ₹500 as placeholders).
+- **Room-rent GST**: a bed day above `billing.ip.roomRentGstThresholdPaise` (₹5,000) gets `billing.ip.roomRentGstBp`
+  (5 %), never for ICU / HDU / NICU. **Inpatient medicines** are a composite supply: on the inpatient bill they are
+  GST-exempt at their GST-inclusive unit price (rate + one unit's GST, half up), so the patient pays what the
+  pharmacy charged and no output GST shows.
+- **Packages**: price = one PACKAGE charge; coverage is worked out at bill time (`packageCoverage`), oldest charge
+  first: exclusions win, the first matching inclusion decides, qty limits count units, amount limits count whole
+  units, bed / nursing days past the stay days are extras. Covered units are ₹0 lines with `list_amount`. The
+  package's own bed category is recorded but a higher-category stay is not re-priced (open question).
+- **Deposits are payments without a bill** (`kind DEPOSIT`, `account_id`; CHECK: a payment has a bill or an account,
+  never both). Same receipt series, shift and cash-limit rules. At finalise, deposits are set against the patient
+  bill (`billing_deposit_adjustments`, oldest first, never more than due; the bill's `paid` goes up). What is left
+  (deposits - adjusted - refunds asked or paid) is refundable after the final bill, split newest first, through the
+  normal two-person refund. Reopen reverses the adjustments (`reversed_at`) before the credit note.
+- **Draft first, then finalise**: `POST …/bill` cancels earlier drafts (charges back OPEN) and makes new ones, so late
+  charges are picked up by remaking; discounts use the A07 endpoints on the draft; `POST …/finalise` needs the
+  checklist (discharge advised, pharmacy clear, bed service set, no charge outside the draft, no pending discount)
+  and gives IPB/YY-YY/0000001 numbers (own series `IP_INVOICE`; admission numbers already use IP/).
+- **Company patients**: `billing_corporates` with credit limit (0 = none), credit days and exclusions. The company's
+  share is a CORPORATE bill (payer type CORPORATE, seeded); excluded items go on the patient's IP bill. Going past
+  the limit needs `billing.credit.approve` and a reason (stored on the account). Outstanding = final company bills'
+  net - paid - credited; due date = finalised + credit days. Ageing buckets: A15.
+- **Billing cleared**: when nothing is due on the patient bill (at finalise, or later by `POST …/clear`) the account
+  is SETTLED and the BILLING discharge item done (ipd `markChecklistItemDone`); reopen sets it back to PENDING
+  (`markChecklistItemPending`).
+- **Permissions**: `billing.ip.view / ip.deposit / ip.finalise / ip.reopen / credit.approve / tariff.manage /
+package.manage / corporate.manage`. CASHIER: ip.view, ip.deposit. BILLING_EXECUTIVE: ip.view, ip.deposit,
+  ip.finalise, package.manage. ACCOUNTS: ip.view, ip.finalise, ip.reopen, credit.approve, tariff / package /
+  corporate manage. MANAGEMENT: ip.view, credit.approve. INSURANCE_DESK: ip.view.
