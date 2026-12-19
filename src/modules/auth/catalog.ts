@@ -352,6 +352,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<Exclude<RoleCode, 'ADMIN'>, string
     'billing.refund',
     'billing.shift.approve',
     'billing.ip.view',
+    'billing.ip.finalise',
     'billing.ip.reopen',
     'billing.credit.approve',
     'billing.tariff.manage',
