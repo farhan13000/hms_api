@@ -713,6 +713,25 @@ enum BillingInvoiceStatus {
 enum BillingInvoiceKind {
   OP
   PHARMACY
+  /// inpatient final bill: what the patient pays (A14)
+  IP
+  /// inpatient final bill: the company's share for a corporate patient (A14)
+  CORPORATE
+}
+
+/// A payment against a bill, or a deposit on an inpatient account (A14).
+enum BillingPaymentKind {
+  PAYMENT
+  DEPOSIT
+}
+
+enum BillingIpAccountStatus {
+  /// charges are still coming in
+  OPEN
+  /// final bill(s) made; balance may still be due or a deposit excess waiting for refund
+  FINALISED
+  /// the patient owes nothing more: billing cleared for discharge
+  SETTLED
 }
 
 /// CANCEL: the whole bill is cancelled. RETURN: some lines of a pharmacy bill came back (A08).
@@ -778,6 +797,8 @@ model BillingCharge {
   /// e.g. OPD; with source_ref (e.g. the visit id) unique
   sourceModule String                @map("source_module")
   sourceRef    String                @map("source_ref")
+  /// the inpatient stay this charge belongs to (A14); null for OPD / counter charges
+  admissionId  String?               @map("admission_id") @db.Uuid
   status       BillingChargeStatus   @default(OPEN)
   /// units given back before billing (inpatient pharmacy returns, A13); the bill takes qty - credited_qty
   creditedQty  Int                   @default(0) @map("credited_qty")
@@ -794,6 +815,7 @@ model BillingCharge {
   @@index([patientId, status])
   @@index([visitId])
   @@index([invoiceId])
+  @@index([admissionId, status])
   @@map("billing_charges")
 }
 
@@ -820,54 +842,61 @@ model BillingChargeCredit {
 /// A bill. The number is given at finalize (gapless, OP/26-27/0000001 or PH/26-27/0000001 for the pharmacy);
 /// totals are frozen from then on.
 model BillingInvoice {
-  id                   String                   @id @default(uuid(7)) @db.Uuid
+  id                   String                     @id @default(uuid(7)) @db.Uuid
   /// null while DRAFT
-  invoiceNo            String?                  @unique @map("invoice_no")
-  kind                 BillingInvoiceKind       @default(OP)
+  invoiceNo            String?                    @unique @map("invoice_no")
+  kind                 BillingInvoiceKind         @default(OP)
   /// null only for a pharmacy walk-in, who has customer_name instead
-  patientId            String?                  @map("patient_id") @db.Uuid
-  customerName         String?                  @map("customer_name")
-  customerMobile       String?                  @map("customer_mobile")
-  visitId              String?                  @map("visit_id") @db.Uuid
-  payerTypeId          String                   @map("payer_type_id") @db.Uuid
-  status               BillingInvoiceStatus     @default(DRAFT)
+  patientId            String?                    @map("patient_id") @db.Uuid
+  customerName         String?                    @map("customer_name")
+  customerMobile       String?                    @map("customer_mobile")
+  visitId              String?                    @map("visit_id") @db.Uuid
+  payerTypeId          String                     @map("payer_type_id") @db.Uuid
+  /// inpatient bills (A14): the stay and, for the company's share, the company
+  admissionId          String?                    @map("admission_id") @db.Uuid
+  corporateId          String?                    @map("corporate_id") @db.Uuid
+  corporate            BillingCorporate?          @relation(fields: [corporateId], references: [id], onDelete: Restrict)
+  status               BillingInvoiceStatus       @default(DRAFT)
   /// sum of qty x rate
-  gross                BigInt                   @default(0) @map("gross_paise")
+  gross                BigInt                     @default(0) @map("gross_paise")
   /// all discounts: line discounts + the bill discount spread over the lines
-  discount             BigInt                   @default(0) @map("discount_paise")
+  discount             BigInt                     @default(0) @map("discount_paise")
   /// the bill-level part of the discount (the rest are line discounts); discount = line discounts + this
-  billDiscount         BigInt                   @default(0) @map("bill_discount_paise")
-  taxable              BigInt                   @default(0) @map("taxable_paise")
-  gst                  BigInt                   @default(0) @map("gst_paise")
+  billDiscount         BigInt                     @default(0) @map("bill_discount_paise")
+  taxable              BigInt                     @default(0) @map("taxable_paise")
+  gst                  BigInt                     @default(0) @map("gst_paise")
   /// net minus (taxable + gst): the bill total is rounded to the rupee
-  roundOff             BigInt                   @default(0) @map("round_off_paise")
-  net                  BigInt                   @default(0) @map("net_paise")
+  roundOff             BigInt                     @default(0) @map("round_off_paise")
+  net                  BigInt                     @default(0) @map("net_paise")
   /// confirmed payments (refunds are counted separately)
-  paid                 BigInt                   @default(0) @map("paid_paise")
+  paid                 BigInt                     @default(0) @map("paid_paise")
   /// refunds paid out
-  refunded             BigInt                   @default(0) @map("refunded_paise")
+  refunded             BigInt                     @default(0) @map("refunded_paise")
   /// return credit notes (pharmacy returns); never more than net
-  credited             BigInt                   @default(0) @map("credited_paise")
-  discountReason       BillingDiscountReason?   @map("discount_reason")
-  discountNote         String?                  @map("discount_note")
-  discountById         String?                  @map("discount_by_id") @db.Uuid
-  discountApprovedById String?                  @map("discount_approved_by_id") @db.Uuid
-  finalizedAt          DateTime?                @map("finalized_at") @db.Timestamptz(3)
-  finalizedById        String?                  @map("finalized_by_id") @db.Uuid
-  cancelReason         String?                  @map("cancel_reason")
-  cancelledAt          DateTime?                @map("cancelled_at") @db.Timestamptz(3)
-  cancelledById        String?                  @map("cancelled_by_id") @db.Uuid
-  createdById          String?                  @map("created_by_id") @db.Uuid
-  createdAt            DateTime                 @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt            DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(3)
+  credited             BigInt                     @default(0) @map("credited_paise")
+  discountReason       BillingDiscountReason?     @map("discount_reason")
+  discountNote         String?                    @map("discount_note")
+  discountById         String?                    @map("discount_by_id") @db.Uuid
+  discountApprovedById String?                    @map("discount_approved_by_id") @db.Uuid
+  finalizedAt          DateTime?                  @map("finalized_at") @db.Timestamptz(3)
+  finalizedById        String?                    @map("finalized_by_id") @db.Uuid
+  cancelReason         String?                    @map("cancel_reason")
+  cancelledAt          DateTime?                  @map("cancelled_at") @db.Timestamptz(3)
+  cancelledById        String?                    @map("cancelled_by_id") @db.Uuid
+  createdById          String?                    @map("created_by_id") @db.Uuid
+  createdAt            DateTime                   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime                   @updatedAt @map("updated_at") @db.Timestamptz(3)
   lines                BillingInvoiceLine[]
   charges              BillingCharge[]
   payments             BillingPayment[]
   refunds              BillingRefund[]
   discountRequests     BillingDiscountRequest[]
   creditNotes          BillingCreditNote[]
+  adjustments          BillingDepositAdjustment[]
 
   @@index([patientId, createdAt])
+  @@index([admissionId])
+  @@index([corporateId, status])
   @@index([kind, createdAt])
   @@index([status, createdAt])
   @@index([visitId])
@@ -876,29 +905,32 @@ model BillingInvoice {
 
 /// A bill line: a copy of the charge or master service at the time it was added (later rate changes do not touch it).
 model BillingInvoiceLine {
-  id           String         @id @default(uuid(7)) @db.Uuid
-  invoiceId    String         @map("invoice_id") @db.Uuid
-  invoice      BillingInvoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
-  chargeId     String?        @map("charge_id") @db.Uuid
-  charge       BillingCharge? @relation(fields: [chargeId], references: [id], onDelete: Restrict)
-  serviceId    String?        @map("service_id") @db.Uuid
-  description  String
-  hsnSac       String?        @map("hsn_sac")
-  qty          Int
+  id              String         @id @default(uuid(7)) @db.Uuid
+  invoiceId       String         @map("invoice_id") @db.Uuid
+  invoice         BillingInvoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  chargeId        String?        @map("charge_id") @db.Uuid
+  charge          BillingCharge? @relation(fields: [chargeId], references: [id], onDelete: Restrict)
+  serviceId       String?        @map("service_id") @db.Uuid
+  description     String
+  hsnSac          String?        @map("hsn_sac")
+  qty             Int
   /// per unit; on a tax-inclusive line (pharmacy) this is the selling price with GST in it (never above MRP)
-  rate         BigInt         @map("rate_paise")
+  rate            BigInt         @map("rate_paise")
   /// false: amount = taxable + gst. true (pharmacy): amount = gross - discount, and GST is worked back out of it
-  taxInclusive Boolean        @default(false) @map("tax_inclusive")
-  gross        BigInt         @map("gross_paise")
+  taxInclusive    Boolean        @default(false) @map("tax_inclusive")
+  gross           BigInt         @map("gross_paise")
   /// this line's own discount (paise); `discount` = this + the line's share of the bill discount
-  lineDiscount BigInt         @default(0) @map("line_discount_paise")
-  discount     BigInt         @default(0) @map("discount_paise")
-  taxable      BigInt         @map("taxable_paise")
-  gstRateBp    Int            @map("gst_rate_bp")
-  gst          BigInt         @map("gst_paise")
-  amount       BigInt         @map("amount_paise")
-  sortOrder    Int            @map("sort_order")
-  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  lineDiscount    BigInt         @default(0) @map("line_discount_paise")
+  discount        BigInt         @default(0) @map("discount_paise")
+  taxable         BigInt         @map("taxable_paise")
+  gstRateBp       Int            @map("gst_rate_bp")
+  gst             BigInt         @map("gst_paise")
+  amount          BigInt         @map("amount_paise")
+  /// inpatient bills: covered by the package, billed at ₹0; listAmount is what it would have cost (A14)
+  packageIncluded Boolean        @default(false) @map("package_included")
+  listAmount      BigInt?        @map("list_amount_paise")
+  sortOrder       Int            @map("sort_order")
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@index([invoiceId, sortOrder])
   @@index([chargeId])
@@ -963,25 +995,31 @@ model BillingCashierShift {
 
 /// Money received against a final bill; receipt number RC/26-27/0000001.
 model BillingPayment {
-  id           String               @id @default(uuid(7)) @db.Uuid
-  receiptNo    String               @unique @map("receipt_no")
-  invoiceId    String               @map("invoice_id") @db.Uuid
-  invoice      BillingInvoice       @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  id           String                     @id @default(uuid(7)) @db.Uuid
+  receiptNo    String                     @unique @map("receipt_no")
+  kind         BillingPaymentKind         @default(PAYMENT)
+  /// a PAYMENT is against a bill; a DEPOSIT is on an inpatient account (A14)
+  invoiceId    String?                    @map("invoice_id") @db.Uuid
+  invoice      BillingInvoice?            @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  accountId    String?                    @map("account_id") @db.Uuid
+  account      BillingIpAccount?          @relation(fields: [accountId], references: [id], onDelete: Restrict)
   /// null for a pharmacy walk-in
-  patientId    String?              @map("patient_id") @db.Uuid
+  patientId    String?                    @map("patient_id") @db.Uuid
   mode         BillingPaymentMode
-  amount       BigInt               @map("amount_paise")
+  amount       BigInt                     @map("amount_paise")
   /// UPI / card / cheque reference
   reference    String?
-  shiftId      String               @map("shift_id") @db.Uuid
-  shift        BillingCashierShift  @relation(fields: [shiftId], references: [id], onDelete: Restrict)
-  status       BillingPaymentStatus @default(CONFIRMED)
-  receivedById String               @map("received_by_id") @db.Uuid
-  receivedAt   DateTime             @default(now()) @map("received_at") @db.Timestamptz(3)
-  createdAt    DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  shiftId      String                     @map("shift_id") @db.Uuid
+  shift        BillingCashierShift        @relation(fields: [shiftId], references: [id], onDelete: Restrict)
+  status       BillingPaymentStatus       @default(CONFIRMED)
+  receivedById String                     @map("received_by_id") @db.Uuid
+  receivedAt   DateTime                   @default(now()) @map("received_at") @db.Timestamptz(3)
+  createdAt    DateTime                   @default(now()) @map("created_at") @db.Timestamptz(3)
   refunds      BillingRefund[]
+  adjustments  BillingDepositAdjustment[]
 
   @@index([invoiceId])
+  @@index([accountId])
   @@index([patientId, receivedAt])
   @@index([shiftId])
   @@map("billing_payments")
@@ -992,8 +1030,11 @@ model BillingPayment {
 model BillingRefund {
   id            String               @id @default(uuid(7)) @db.Uuid
   refundNo      String?              @unique @map("refund_no")
-  invoiceId     String               @map("invoice_id") @db.Uuid
-  invoice       BillingInvoice       @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  /// a bill's payment, or (A14) an inpatient deposit: then accountId is set instead
+  invoiceId     String?              @map("invoice_id") @db.Uuid
+  invoice       BillingInvoice?      @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  accountId     String?              @map("account_id") @db.Uuid
+  account       BillingIpAccount?    @relation(fields: [accountId], references: [id], onDelete: Restrict)
   paymentId     String               @map("payment_id") @db.Uuid
   payment       BillingPayment       @relation(fields: [paymentId], references: [id], onDelete: Restrict)
   mode          BillingPaymentMode
@@ -1013,6 +1054,7 @@ model BillingRefund {
   updatedAt     DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@index([invoiceId])
+  @@index([accountId])
   @@index([paymentId])
   @@index([status, createdAt])
   @@index([shiftId])
@@ -1038,6 +1080,126 @@ model BillingCreditNote {
   @@unique([invoiceId], map: "billing_credit_notes_cancel_key", where: raw("kind = 'CANCEL'::\"BillingCreditNoteKind\""))
   @@index([invoiceId])
   @@map("billing_credit_notes")
+}
+
+// ---- inpatient billing (A14, spec M08 W3 / W5 / F2-F4 / F7 / F9) ------------------------------------------------
+
+/// A company that pays for its employees' treatment on credit (corporate patients). Insurers / TPAs: A15.
+model BillingCorporate {
+  id          String             @id @default(uuid(7)) @db.Uuid
+  code        String             @unique
+  name        String
+  gstin       String?
+  address     String?
+  /// the most the company may owe at one time (final company bills not yet paid); 0 = no limit
+  creditLimit BigInt             @default(0) @map("credit_limit_paise")
+  /// days the company has to pay a bill
+  creditDays  Int                @default(30) @map("credit_days")
+  /// items the company does not pay for: [{kind: SERVICE | CATEGORY | SOURCE, ref}]; the patient pays them
+  exclusions  Json               @default("[]")
+  isActive    Boolean            @default(true) @map("is_active")
+  createdAt   DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+  tariffs     BillingTariff[]
+  accounts    BillingIpAccount[]
+  invoices    BillingInvoice[]
+
+  @@map("billing_corporates")
+}
+
+/// The inpatient rate of a service by bed category and company, for a period. The most specific row wins
+/// (category + company, company, category, any); without a row the service's rate-list price applies.
+model BillingTariff {
+  id            String            @id @default(uuid(7)) @db.Uuid
+  serviceId     String            @map("service_id") @db.Uuid
+  /// null = any bed category
+  bedCategory   IpdBedCategory?   @map("bed_category")
+  /// null = every payer
+  corporateId   String?           @map("corporate_id") @db.Uuid
+  corporate     BillingCorporate? @relation(fields: [corporateId], references: [id], onDelete: Restrict)
+  rate          BigInt            @map("rate_paise")
+  effectiveFrom DateTime          @map("effective_from") @db.Date
+  /// last day it applies; null = open-ended
+  effectiveTo   DateTime?         @map("effective_to") @db.Date
+  isActive      Boolean           @default(true) @map("is_active")
+  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([serviceId, effectiveFrom])
+  @@map("billing_tariffs")
+}
+
+/// A fixed-price treatment package (e.g. normal delivery, 3 days, general ward).
+model BillingPackage {
+  id          String             @id @default(uuid(7)) @db.Uuid
+  code        String             @unique
+  name        String
+  /// paise, the package price (GST exempt: healthcare services)
+  amount      BigInt             @map("amount_paise")
+  /// days of stay covered; bed and nursing days past this are billed as extras
+  stayDays    Int                @map("stay_days")
+  /// the bed category the price is for (null = any)
+  bedCategory IpdBedCategory?    @map("bed_category")
+  /// what is covered: [{kind: SERVICE | CATEGORY | SOURCE, ref, qty?, amount?}] (qty / amount: limits)
+  inclusions  Json               @default("[]")
+  /// never covered even when an inclusion matches: [{kind, ref}]
+  exclusions  Json               @default("[]")
+  isActive    Boolean            @default(true) @map("is_active")
+  createdAt   DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+  accounts    BillingIpAccount[]
+
+  @@map("billing_packages")
+}
+
+/// The money side of one admission: payer, package, deposits, the final bill(s) and billing clearance.
+model BillingIpAccount {
+  id                   String                     @id @default(uuid(7)) @db.Uuid
+  admissionId          String                     @unique @map("admission_id") @db.Uuid
+  patientId            String                     @map("patient_id") @db.Uuid
+  ipNo                 String                     @map("ip_no")
+  /// a corporate patient: the company billed for its share
+  corporateId          String?                    @map("corporate_id") @db.Uuid
+  corporate            BillingCorporate?          @relation(fields: [corporateId], references: [id], onDelete: Restrict)
+  packageId            String?                    @map("package_id") @db.Uuid
+  package              BillingPackage?            @relation(fields: [packageId], references: [id], onDelete: Restrict)
+  /// the package's own charge (source PACKAGE), cancelled when the package is removed
+  packageChargeRef     String?                    @map("package_charge_ref")
+  status               BillingIpAccountStatus     @default(OPEN)
+  finalisedAt          DateTime?                  @map("finalised_at") @db.Timestamptz(3)
+  finalisedById        String?                    @map("finalised_by_id") @db.Uuid
+  creditOverrideReason String?                    @map("credit_override_reason")
+  settledAt            DateTime?                  @map("settled_at") @db.Timestamptz(3)
+  createdAt            DateTime                   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime                   @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deposits             BillingPayment[]
+  refunds              BillingRefund[]
+  adjustments          BillingDepositAdjustment[]
+
+  @@index([patientId])
+  @@index([status])
+  @@index([corporateId])
+  @@map("billing_ip_accounts")
+}
+
+/// A deposit (or part of it) set against the inpatient final bill. Reopening the account reverses it.
+model BillingDepositAdjustment {
+  id          String           @id @default(uuid(7)) @db.Uuid
+  accountId   String           @map("account_id") @db.Uuid
+  account     BillingIpAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  paymentId   String           @map("payment_id") @db.Uuid
+  payment     BillingPayment   @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  invoiceId   String           @map("invoice_id") @db.Uuid
+  invoice     BillingInvoice   @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  amount      BigInt           @map("amount_paise")
+  reversedAt  DateTime?        @map("reversed_at") @db.Timestamptz(3)
+  createdById String           @map("created_by_id") @db.Uuid
+  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([accountId])
+  @@index([paymentId])
+  @@index([invoiceId])
+  @@map("billing_deposit_adjustments")
 }
 
 // ---------------------------------------------------------------------------------------------------------------

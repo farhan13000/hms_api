@@ -71,6 +71,34 @@ export const SETTINGS = {
     default: 'THERMAL_80MM',
     description: 'Paper for printed receipts',
   }),
+  'billing.ip.bedServiceCode': define({
+    schema: z.string().trim().min(1).max(40),
+    default: 'IP-BED',
+    description:
+      'Rate-list service charged once per inpatient day for the bed (its rate per bed category comes from the tariffs)',
+  }),
+  'billing.ip.nursingServiceCode': define({
+    schema: z.string().trim().max(40),
+    default: 'IP-NURSING',
+    description:
+      'Rate-list service charged once per inpatient day for nursing care (empty: no nursing charge)',
+  }),
+  'billing.ip.chargeDischargeDay': define({
+    schema: z.boolean(),
+    default: false,
+    description:
+      'Charge the bed and nursing for the day of discharge too (the admission day is always charged)',
+  }),
+  'billing.ip.roomRentGstThresholdPaise': define({
+    schema: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    default: 500_000,
+    description: 'Room rent per day above this (in paise; ₹5,000) carries GST, except ICU / HDU / NICU beds',
+  }),
+  'billing.ip.roomRentGstBp': define({
+    schema: z.number().int().min(0).max(10_000),
+    default: 500,
+    description: 'GST on room rent above the threshold, in basis points (500 = 5 %)',
+  }),
   'pharmacy.nearExpiryDays': define({
     schema: z.number().int().min(1).max(365),
     default: 90,

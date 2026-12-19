@@ -1247,6 +1247,7 @@ export async function receiveIndent(id: string, input: In<typeof S.ReceiveIndent
             hsnSac: item.hsn,
             sourceModule: CHARGE_SOURCE,
             sourceRef: p.id,
+            admissionId: r.admissionId,
           },
           meta,
         );
@@ -1587,6 +1588,7 @@ export async function recordWardUse(input: In<typeof S.WardUse>, meta: Meta) {
             hsnSac: item.hsn,
             sourceModule: CHARGE_SOURCE,
             sourceRef: `${id}:${p.batchId}`,
+            admissionId: adm.id,
           },
           meta,
         );
@@ -1970,6 +1972,15 @@ export async function rejectReturn(id: string, input: In<typeof S.RejectReturn>,
     });
   });
   return getReturn(id);
+}
+
+/**
+ * For the inpatient bill's discharge checklist (billing, A14): why the pharmacy side is not finished (a return
+ * waiting for the pharmacy, an issue not received yet), or null when it is.
+ */
+export async function pharmacyPendingForAdmission(admissionId: string) {
+  const block = await clearanceBlock(prisma, admissionId);
+  return block ? { code: block.code, detail: block.detail } : null;
 }
 
 /** The pharmacy item of the discharge checklist (spec F7): nothing waiting to come back or still on its way. */

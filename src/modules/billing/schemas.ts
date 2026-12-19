@@ -27,9 +27,10 @@ const Note = z
 const Qty = z.number().int().min(1).max(999);
 
 export const InvoiceStatus = z.enum(['DRAFT', 'FINAL', 'CANCELLED']);
-export const InvoiceKind = z
-  .enum(['OP', 'PHARMACY'])
-  .openapi({ description: 'OP: OPD counter bill. PHARMACY: medical store sale (MRP includes GST)' });
+export const InvoiceKind = z.enum(['OP', 'PHARMACY', 'IP', 'CORPORATE']).openapi({
+  description:
+    "OP: OPD counter bill. PHARMACY: medical store sale (MRP includes GST). IP: inpatient final bill (the patient's part). CORPORATE: the company's share of an inpatient bill",
+});
 export const ChargeStatus = z.enum(['OPEN', 'BILLED', 'CANCELLED']);
 export const PaymentMode = z.enum(['CASH', 'UPI', 'CARD', 'CHEQUE']);
 export const DiscountReason = z.enum(['HARDSHIP', 'STAFF', 'SCHEME', 'COMPLAINT', 'VIP', 'OTHER']);
@@ -71,6 +72,7 @@ export const Charge = registry.register(
     gstRateBp: z.number().int(),
     sourceModule: z.string().openapi({ example: 'OPD' }),
     sourceRef: z.string(),
+    admissionId: Uuid.nullable().openapi({ description: 'The inpatient stay (null: OPD / counter charge)' }),
     status: ChargeStatus,
     invoiceId: Uuid.nullable(),
     createdAt: DateTime,
@@ -79,6 +81,9 @@ export const Charge = registry.register(
 export const ChargeListQuery = z.object({
   patientId: Uuid,
   status: ChargeStatus.default('OPEN'),
+  admissionId: Uuid.optional().openapi({
+    description: "Charges of this inpatient stay; left out: only the patient's OPD / counter charges",
+  }),
 });
 
 // ---- invoices ----------------------------------------------------------------------------------------------------
@@ -159,6 +164,8 @@ const InvoiceLine = z.object({
   gstRateBp: z.number().int(),
   gst: Paise,
   amount: Paise,
+  packageIncluded: z.boolean().openapi({ description: 'Inpatient: covered by the package, billed at ₹0' }),
+  listAmount: Paise.nullable().openapi({ description: 'Inpatient package line: what it would have cost' }),
 });
 const Totals = z.object({
   gross: Paise,
@@ -196,8 +203,12 @@ export const Payment = registry.register(
   z.object({
     id: Uuid,
     receiptNo: z.string().openapi({ example: 'RC/26-27/0000001' }),
-    invoiceId: Uuid,
+    kind: z
+      .enum(['PAYMENT', 'DEPOSIT'])
+      .openapi({ description: 'DEPOSIT: on an inpatient account, not a bill' }),
+    invoiceId: Uuid.nullable().openapi({ description: 'null for an inpatient deposit' }),
     invoiceNo: z.string().nullable(),
+    accountId: Uuid.nullable().openapi({ description: 'The inpatient account of a deposit' }),
     patientId: Uuid.nullable().openapi({ description: 'null for a pharmacy walk-in' }),
     mode: PaymentMode,
     amount: Paise,
@@ -214,7 +225,8 @@ export const Refund = registry.register(
   z.object({
     id: Uuid,
     refundNo: z.string().nullable().openapi({ description: 'Given at pay-out', example: 'RF/26-27/0000001' }),
-    invoiceId: Uuid,
+    invoiceId: Uuid.nullable().openapi({ description: 'null for a refund of an inpatient deposit' }),
+    accountId: Uuid.nullable(),
     paymentId: Uuid,
     mode: PaymentMode,
     amount: Paise,
@@ -241,6 +253,11 @@ const InvoiceBase = {
     .nullable()
     .openapi({ description: 'A pharmacy walk-in without a patient record' }),
   visitId: Uuid.nullable(),
+  admissionId: Uuid.nullable().openapi({ description: 'Inpatient bills: the stay' }),
+  corporate: z
+    .object({ id: Uuid, code: z.string(), name: z.string() })
+    .nullable()
+    .openapi({ description: 'CORPORATE bills: the company that pays' }),
   payerType: z.object({ id: Uuid, code: z.string(), name: z.string() }).nullable(),
   totals: Totals,
   finalizedAt: DateTime.nullable(),

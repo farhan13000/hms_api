@@ -16,7 +16,7 @@ const pct = (bp: number) => `${(bp / 100).toFixed(2).replace(/\.?0+$/, '')}%`;
 const GENDER: Record<string, string> = { M: 'M', F: 'F', OTHER: 'Other', UNKNOWN: '-' };
 
 type Hospital = Awaited<ReturnType<typeof hospitalForPrint>>;
-function header(h: Hospital, compact = false): Content[] {
+export function header(h: Hospital, compact = false): Content[] {
   const contact = [h.phone && `Ph: ${h.phone}`, h.email].filter(Boolean).join(' · ');
   const ids = [h.gstin && `GSTIN: ${h.gstin}`, h.registrationNo && `Reg. No: ${h.registrationNo}`]
     .filter(Boolean)
@@ -29,7 +29,7 @@ function header(h: Hospital, compact = false): Content[] {
   ];
 }
 
-const kv = (rows: [string, string | Content][]): ContentTable => ({
+export const kv = (rows: [string, string | Content][]): ContentTable => ({
   table: {
     widths: ['auto', '*'],
     body: rows.map(([k, v]) => [
@@ -266,7 +266,7 @@ const PAPER: Record<
 
 /** The receipt for one payment. */
 export async function receiptPdf(paymentId: string): Promise<{ name: string; pdf: Buffer }> {
-  const { payment, invoice } = await receiptData(paymentId);
+  const { payment, invoice, deposit } = await receiptData(paymentId);
   const [hospital, footer, paper] = await Promise.all([
     hospitalForPrint(),
     getAppSetting('billing.billFooterText'),
@@ -274,7 +274,6 @@ export async function receiptPdf(paymentId: string): Promise<{ name: string; pdf
   ]);
   const compact = paper === 'THERMAL_80MM';
   const { size, margins } = PAPER[paper];
-  const t = invoice.totals;
   const pdf = await renderPdf({
     pageSize: size,
     pageMargins: margins,
@@ -282,13 +281,21 @@ export async function receiptPdf(paymentId: string): Promise<{ name: string; pdf
     defaultStyle: { fontSize: compact ? 8 : 10 },
     content: [
       ...header(hospital, compact),
-      { text: 'PAYMENT RECEIPT', bold: true, alignment: 'center', margin: [0, 6, 0, 4] },
+      {
+        text: deposit ? 'DEPOSIT RECEIPT' : 'PAYMENT RECEIPT',
+        bold: true,
+        alignment: 'center',
+        margin: [0, 6, 0, 4],
+      },
       kv([
         ['Receipt No', payment.receiptNo],
         ['Date', formatDateTimeIST(new Date(payment.receivedAt))],
-        ['Patient', invoice.patient?.fullName ?? invoice.customer?.name ?? '-'],
-        ['UHID', invoice.patient?.uhid ?? '-'],
-        ['Bill No', invoice.invoiceNo ?? '-'],
+        [
+          'Patient',
+          deposit?.patient?.fullName ?? invoice?.patient?.fullName ?? invoice?.customer?.name ?? '-',
+        ],
+        ['UHID', deposit?.patient?.uhid ?? invoice?.patient?.uhid ?? '-'],
+        deposit ? ['IP No', deposit.ipNo] : ['Bill No', invoice?.invoiceNo ?? '-'],
         ['Mode', payment.reference ? `${payment.mode} (${payment.reference})` : payment.mode],
       ]),
       {
@@ -298,11 +305,17 @@ export async function receiptPdf(paymentId: string): Promise<{ name: string; pdf
         margin: [0, 6, 0, 2],
       },
       { text: amountInWords(payment.amount), italics: true },
-      {
-        text: `Bill ${rs(t.net)} · Paid ${rs(t.paid)} · Due ${rs(t.due)}`,
-        margin: [0, 6, 0, 0],
-        fontSize: compact ? 7 : 9,
-      },
+      invoice
+        ? {
+            text: `Bill ${rs(invoice.totals.net)} · Paid ${rs(invoice.totals.paid)} · Due ${rs(invoice.totals.due)}`,
+            margin: [0, 6, 0, 0],
+            fontSize: compact ? 7 : 9,
+          }
+        : {
+            text: 'Advance deposit, adjusted against the final inpatient bill.',
+            margin: [0, 6, 0, 0],
+            fontSize: compact ? 7 : 9,
+          },
       { text: footer, alignment: 'center', margin: [0, 10, 0, 0], fontSize: compact ? 7 : 9 },
     ],
   });

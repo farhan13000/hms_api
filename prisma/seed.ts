@@ -3,11 +3,12 @@
 // - a number series for every document type with the default prefix (A04)
 // - the CASH payer type that bills default to (A07)
 // - the main medical store (A08)
+// - the CORPORATE payer type and the daily bed / nursing services of inpatient billing (A14)
 // Demo masters (departments, doctors, rate list) are separate: pnpm db:seed:demo (dev only).
 import { env } from '../src/config/env.js';
 import { prisma } from '../src/lib/prisma.js';
 import { seedAuth } from '../src/modules/auth/seed.js';
-import { ensureCashPayerType } from '../src/modules/masters/seed.js';
+import { ensureCashPayerType, ensureInpatientBillingMasters } from '../src/modules/masters/seed.js';
 import { ensureDefaultSeries } from '../src/modules/numbering/service.js';
 import { ensureMainStore } from '../src/modules/stock/service.js';
 
@@ -26,4 +27,8 @@ const cash = await prisma.$transaction((tx) => ensureCashPayerType(tx));
 console.log(`seed: payer type CASH ${cash ? 'created' : 'already there'}`);
 const store = await prisma.$transaction((tx) => ensureMainStore(tx));
 console.log(`seed: main store ${store ? 'created' : 'already there'}`);
+const ipMasters = await prisma.$transaction((tx) => ensureInpatientBillingMasters(tx));
+console.log(
+  `seed: inpatient billing masters ${ipMasters.length ? `created (${ipMasters.join(', ')})` : 'already there'}`,
+);
 await prisma.$disconnect();

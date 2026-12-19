@@ -2180,7 +2180,7 @@ export async function activeAdmissionsForEmr(
 export async function markChecklistItemDone(
   tx: Tx,
   admissionId: string,
-  item: 'SUMMARY' | 'PHARMACY',
+  item: 'SUMMARY' | 'PHARMACY' | 'BILLING',
   note: string,
   meta: Meta,
 ): Promise<boolean> {
@@ -2201,6 +2201,38 @@ export async function markChecklistItemDone(
     entityId: admissionId,
     before: { item, status: before.status },
     after: { item, status: 'DONE', note },
+  });
+  return true;
+}
+
+/**
+ * Undoes another module's clearance, inside that module's transaction (billing reopens a settled account, A14).
+ * Does nothing once the patient has left, or when the item is not done.
+ */
+export async function markChecklistItemPending(
+  tx: Tx,
+  admissionId: string,
+  item: 'BILLING',
+  note: string,
+  meta: Meta,
+): Promise<boolean> {
+  const a = await lockAdmission(tx, admissionId);
+  if (a.status !== 'DISCHARGE_ADVISED') return false;
+  const before = await tx.ipdDischargeItem.findUnique({
+    where: { admissionId_item: { admissionId, item } },
+  });
+  if (!before || before.status !== 'DONE') return false;
+  await tx.ipdDischargeItem.update({
+    where: { admissionId_item: { admissionId, item } },
+    data: { status: 'PENDING', note, doneById: null, doneAt: null },
+  });
+  await audit(tx, {
+    ...meta,
+    action: 'reopen',
+    entity: 'ipd_discharge_item',
+    entityId: admissionId,
+    before: { item, status: before.status },
+    after: { item, status: 'PENDING', note },
   });
   return true;
 }

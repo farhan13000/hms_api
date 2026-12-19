@@ -79,6 +79,8 @@ export type ChargeInput = {
   sourceModule: string;
   /** what was given, unique within the module, e.g. the visit id */
   sourceRef: string;
+  /** the inpatient stay it belongs to (A14): the charge goes on the inpatient bill, not the OPD counter */
+  admissionId?: string | null;
 };
 
 /**
@@ -101,6 +103,7 @@ export async function addCharge(tx: Tx, c: ChargeInput, meta: Meta) {
         hsnSac: c.hsnSac ?? null,
         sourceModule: c.sourceModule,
         sourceRef: c.sourceRef,
+        admissionId: c.admissionId ?? null,
         createdById: meta.actorId,
       },
     ],
@@ -119,8 +122,8 @@ export async function addCharge(tx: Tx, c: ChargeInput, meta: Meta) {
   return { charge: toCharge(row), created: count === 1 };
 }
 
-type ChargeRow = Prisma.BillingChargeGetPayload<object>;
-const toCharge = (c: ChargeRow) => ({
+export type ChargeRow = Prisma.BillingChargeGetPayload<object>;
+export const toCharge = (c: ChargeRow) => ({
   id: c.id,
   patientId: c.patientId,
   visitId: c.visitId,
@@ -133,6 +136,7 @@ const toCharge = (c: ChargeRow) => ({
   gstRateBp: c.gstRateBp,
   sourceModule: c.sourceModule,
   sourceRef: c.sourceRef,
+  admissionId: c.admissionId,
   status: c.status,
   invoiceId: c.invoiceId,
   createdAt: iso(c.createdAt),
@@ -212,7 +216,8 @@ export async function creditCharge(tx: Tx, c: ChargeCreditInput, meta: Meta) {
 
 export async function listCharges(q: In<typeof S.ChargeListQuery>) {
   const rows = await prisma.billingCharge.findMany({
-    where: { patientId: q.patientId, status: q.status },
+    // without admissionId: the OPD counter's charges only (inpatient charges go on the inpatient bill, A14)
+    where: { patientId: q.patientId, status: q.status, admissionId: q.admissionId ?? null },
     orderBy: { createdAt: 'asc' },
     take: 200,
   });
@@ -233,12 +238,12 @@ const invoiceInclude = {
   discountRequests: { where: { status: 'PENDING' } },
   creditNotes: { orderBy: { createdAt: 'asc' } },
 } as const satisfies Prisma.BillingInvoiceInclude;
-type InvoiceRow = Prisma.BillingInvoiceGetPayload<{ include: typeof invoiceInclude }>;
+export type InvoiceRow = Prisma.BillingInvoiceGetPayload<{ include: typeof invoiceInclude }>;
 type InvoicePlain = Prisma.BillingInvoiceGetPayload<object>;
 type DiscountRequestRow = Prisma.BillingDiscountRequestGetPayload<object>;
 type RefundRow = Prisma.BillingRefundGetPayload<object>;
 
-const LIVE_REFUND = ['REQUESTED', 'APPROVED', 'PAID'] as const;
+export const LIVE_REFUND = ['REQUESTED', 'APPROVED', 'PAID'] as const;
 
 const totalsOf = (i: InvoicePlain) => ({
   gross: n(i.gross),
@@ -256,15 +261,23 @@ const totalsOf = (i: InvoicePlain) => ({
 type Briefs = {
   patients: Awaited<ReturnType<typeof patientBriefs>>;
   payers: Awaited<ReturnType<typeof payerTypeBriefs>>;
+  corporates: Map<string, { id: string; code: string; name: string }>;
 };
 async function briefsFor(
-  rows: readonly { patientId: string | null; payerTypeId: string }[],
+  rows: readonly { patientId: string | null; payerTypeId: string; corporateId: string | null }[],
 ): Promise<Briefs> {
-  const [patients, payers] = await Promise.all([
+  const corporateIds = [...new Set(rows.flatMap((r) => (r.corporateId ? [r.corporateId] : [])))];
+  const [patients, payers, corporates] = await Promise.all([
     patientBriefs(rows.flatMap((r) => (r.patientId ? [r.patientId] : []))),
     payerTypeBriefs(rows.map((r) => r.payerTypeId)),
+    corporateIds.length
+      ? prisma.billingCorporate.findMany({
+          where: { id: { in: corporateIds } },
+          select: { id: true, code: true, name: true },
+        })
+      : [],
   ]);
-  return { patients, payers };
+  return { patients, payers, corporates: new Map(corporates.map((c) => [c.id, c])) };
 }
 
 const toSummary = (i: InvoicePlain, b: Briefs) => {
@@ -277,6 +290,8 @@ const toSummary = (i: InvoicePlain, b: Briefs) => {
     patient: p ? { id: p.id, uhid: p.uhid, fullName: p.fullName } : null,
     customer: i.customerName ? { name: i.customerName, mobile: i.customerMobile } : null,
     visitId: i.visitId,
+    admissionId: i.admissionId,
+    corporate: i.corporateId ? (b.corporates.get(i.corporateId) ?? null) : null,
     payerType: b.payers.get(i.payerTypeId) ?? null,
     totals: totalsOf(i),
     finalizedAt: isoOrNull(i.finalizedAt),
@@ -303,10 +318,11 @@ const toDiscountRequest = (r: DiscountRequestRow) => ({
   createdAt: iso(r.createdAt),
 });
 
-const toRefund = (r: RefundRow) => ({
+export const toRefund = (r: RefundRow) => ({
   id: r.id,
   refundNo: r.refundNo,
   invoiceId: r.invoiceId,
+  accountId: r.accountId,
   paymentId: r.paymentId,
   mode: r.mode,
   amount: n(r.amount),
@@ -325,15 +341,17 @@ const toRefund = (r: RefundRow) => ({
 type PaymentRow = Prisma.BillingPaymentGetPayload<{
   include: { refunds: { select: { amount: true; status: true } } };
 }>;
-const toPayment = (p: PaymentRow, invoiceNo: string | null) => {
+export const toPayment = (p: PaymentRow, invoiceNo: string | null) => {
   const reserved = p.refunds
     .filter((r) => (LIVE_REFUND as readonly string[]).includes(r.status))
     .reduce((a, r) => a + n(r.amount), 0);
   return {
     id: p.id,
     receiptNo: p.receiptNo,
+    kind: p.kind,
     invoiceId: p.invoiceId,
     invoiceNo,
+    accountId: p.accountId,
     patientId: p.patientId,
     mode: p.mode,
     amount: n(p.amount),
@@ -393,6 +411,8 @@ const toInvoice = (i: InvoiceRow, b: Briefs) => ({
     gstRateBp: l.gstRateBp,
     gst: n(l.gst),
     amount: n(l.amount),
+    packageIncluded: l.packageIncluded,
+    listAmount: l.listAmount === null ? null : n(l.listAmount),
   })),
   payments: i.payments.map((p) => toPayment(p, i.invoiceNo)),
   refunds: i.refunds.map(toRefund),
@@ -440,7 +460,7 @@ export async function listInvoices(q: In<typeof S.InvoiceListQuery>) {
  * Locks the bill row for the rest of the transaction (other writers on the same bill wait), then reads it.
  * Every money write starts here.
  */
-async function lockInvoice(tx: Tx, id: string) {
+export async function lockInvoice(tx: Tx, id: string) {
   const locked = await tx.$queryRaw<{ id: string }[]>`
     SELECT id::text AS id FROM billing_invoices WHERE id = ${id}::uuid FOR UPDATE`;
   if (!locked.length) throw invoiceNotFound();
@@ -465,7 +485,7 @@ const snapshot = (i: Snapshotable) => ({
   })),
 });
 /** The bill as it is now inside the transaction, for the audit row (2 small queries, not the full read). */
-const snapshotNow = async (tx: Tx, id: string) =>
+export const snapshotNow = async (tx: Tx, id: string) =>
   snapshot(
     await tx.billingInvoice.findUniqueOrThrow({
       where: { id },
@@ -476,6 +496,17 @@ const snapshotNow = async (tx: Tx, id: string) =>
 function requireDraft(i: InvoicePlain) {
   if (i.status === 'FINAL') throw invoiceFinal();
   if (i.status === 'CANCELLED') throw invoiceCancelled();
+}
+
+export const isInpatientBill = (i: { kind: string }) => i.kind === 'IP' || i.kind === 'CORPORATE';
+/** Lines of an inpatient bill come from the stay's charges and package; they are remade from the account (A14). */
+function requireNotInpatient(i: InvoicePlain) {
+  if (isInpatientBill(i)) {
+    throw conflict(
+      'INPATIENT_BILL',
+      'This is an inpatient bill: make, finalise or reopen it from the inpatient account.',
+    );
+  }
 }
 
 /** The patient of an OP bill (only pharmacy walk-in bills have none, and those are never drafts). */
@@ -492,7 +523,7 @@ type DiscountPlan = { bill: number; lines?: ReadonlyMap<string, number> };
  * Only lines whose numbers changed are written; a line's own discount is written with its totals in one UPDATE, so
  * the CHECKs (line discount within the line's discount, taxable = gross - discount) hold at every moment.
  */
-async function recompute(tx: Tx, invoiceId: string, plan: DiscountPlan) {
+export async function recompute(tx: Tx, invoiceId: string, plan: DiscountPlan) {
   const lines = await tx.billingInvoiceLine.findMany({ where: { invoiceId }, orderBy: { sortOrder: 'asc' } });
   const own = lines.map((l) => (plan.lines ? (plan.lines.get(l.id) ?? 0) : n(l.lineDiscount)));
   const t = billTotals(
@@ -586,11 +617,18 @@ async function insertLines(tx: Tx, invoiceId: string, sources: readonly LineSour
  * or of another patient: 409 CHARGE_NOT_OPEN. The UPDATE ... WHERE status = 'OPEN' is the guard: two bills
  * claiming the same charge at the same moment cannot both win.
  */
-async function claimCharges(tx: Tx, invoiceId: string, patientId: string, ids: readonly string[]) {
+export async function claimCharges(
+  tx: Tx,
+  invoiceId: string,
+  patientId: string,
+  ids: readonly string[],
+  /** inpatient bills claim the stay's charges; OPD bills only charges without a stay */
+  admissionId: string | null = null,
+) {
   if (!ids.length) return [];
   const unique = [...new Set(ids)];
   const { count } = await tx.billingCharge.updateMany({
-    where: { id: { in: unique }, patientId, status: 'OPEN' },
+    where: { id: { in: unique }, patientId, status: 'OPEN', admissionId },
     data: { status: 'BILLED', invoiceId },
   });
   if (count !== unique.length) {
@@ -684,6 +722,7 @@ export async function addLine(id: string, input: In<typeof S.AddLine>, meta: Met
   await prisma.$transaction(async (tx) => {
     const inv = await lockInvoice(tx, id);
     requireDraft(inv);
+    requireNotInpatient(inv);
     if (inv.discountRequests.length) throw discountPending();
     const before = snapshot(inv);
     if (input.chargeId) {
@@ -703,6 +742,7 @@ export async function removeLine(id: string, lineId: string, meta: Meta) {
   await prisma.$transaction(async (tx) => {
     const inv = await lockInvoice(tx, id);
     requireDraft(inv);
+    requireNotInpatient(inv);
     if (inv.discountRequests.length) throw discountPending();
     const line = inv.lines.find((l) => l.id === lineId);
     if (!line) throw notFound('LINE_NOT_FOUND', 'This line is not on the bill.');
@@ -734,6 +774,7 @@ export async function updateLine(id: string, lineId: string, input: In<typeof S.
   await prisma.$transaction(async (tx) => {
     const inv = await lockInvoice(tx, id);
     requireDraft(inv);
+    requireNotInpatient(inv);
     if (inv.discountRequests.length) throw discountPending();
     const line = inv.lines.find((l) => l.id === lineId);
     if (!line) throw notFound('LINE_NOT_FOUND', 'This line is not on the bill.');
@@ -997,25 +1038,32 @@ export async function decideDiscount(
 export async function finalize(id: string, meta: Meta) {
   await prisma.$transaction(async (tx) => {
     const inv = await lockInvoice(tx, id);
-    requireDraft(inv);
-    if (inv.discountRequests.length) throw discountPending();
-    if (!inv.lines.length) throw unprocessable('EMPTY_BILL', 'The bill has no lines.');
-    // No recompute: every draft change already stored the totals (recompute), and the bill row is locked.
-    const invoiceNo = await next(tx, 'INVOICE');
-    await tx.billingInvoice.update({
-      where: { id },
-      data: { status: 'FINAL', invoiceNo, finalizedAt: new Date(), finalizedById: meta.actorId },
-    });
-    await audit(tx, {
-      ...meta,
-      action: 'finalize',
-      entity: 'billing_invoice',
-      entityId: id,
-      before: { status: 'DRAFT' },
-      after: { ...snapshot(inv), status: 'FINAL', invoiceNo },
-    });
+    requireNotInpatient(inv);
+    await finalizeLocked(tx, inv, meta);
   });
   return getInvoice(id);
+}
+
+/** Gives a locked draft its number and freezes it. Inpatient bills take the IPB/… series (A14). */
+export async function finalizeLocked(tx: Tx, inv: InvoiceRow, meta: Meta) {
+  requireDraft(inv);
+  if (inv.discountRequests.length) throw discountPending();
+  if (!inv.lines.length) throw unprocessable('EMPTY_BILL', 'The bill has no lines.');
+  // No recompute: every draft change already stored the totals (recompute), and the bill row is locked.
+  const invoiceNo = await next(tx, isInpatientBill(inv) ? 'IP_INVOICE' : 'INVOICE');
+  await tx.billingInvoice.update({
+    where: { id: inv.id },
+    data: { status: 'FINAL', invoiceNo, finalizedAt: new Date(), finalizedById: meta.actorId },
+  });
+  await audit(tx, {
+    ...meta,
+    action: 'finalize',
+    entity: 'billing_invoice',
+    entityId: inv.id,
+    before: { status: 'DRAFT' },
+    after: { ...snapshot(inv), status: 'FINAL', invoiceNo },
+  });
+  return invoiceNo;
 }
 
 /**
@@ -1029,12 +1077,13 @@ export async function cancelInvoice(id: string, input: In<typeof S.CancelInvoice
     if (inv.kind === 'PHARMACY') {
       throw conflict('PHARMACY_BILL', 'A pharmacy bill is cancelled or returned from the pharmacy counter.');
     }
+    requireNotInpatient(inv);
     await cancelLocked(tx, inv, input.reason, meta);
   });
   return getInvoice(id);
 }
 
-async function cancelLocked(tx: Tx, inv: InvoiceRow, reason: string, meta: Meta) {
+export async function cancelLocked(tx: Tx, inv: InvoiceRow, reason: string, meta: Meta) {
   if (inv.status === 'CANCELLED') throw invoiceCancelled();
   if (inv.discountRequests.length) throw discountPending();
   if (inv.status === 'FINAL') {
@@ -1308,7 +1357,7 @@ type ShiftRow = Prisma.BillingCashierShiftGetPayload<object>;
  * The cashier's open shift, locked FOR SHARE: a payment and the shift's close cannot overlap (close takes
  * FOR UPDATE and waits; a payment that waited for a close sees the shift closed and gets SHIFT_NOT_OPEN).
  */
-async function openShiftOf(tx: Tx, userId: string) {
+export async function openShiftOf(tx: Tx, userId: string) {
   const rows = await tx.$queryRaw<{ id: string }[]>`
     SELECT id::text AS id FROM billing_cashier_shifts
     WHERE user_id = ${userId}::uuid AND status = 'OPEN'::"BillingShiftStatus" FOR SHARE`;
@@ -1460,13 +1509,15 @@ export async function approveShift(id: string, input: In<typeof S.ApproveShift>,
  * Cash already taken: on this bill, and from this patient today (IST), both against the 269ST limit.
  * A pharmacy walk-in has no patient record, so only the bill counts for them.
  */
-async function cashTaken(tx: Tx, invoiceId: string, patientId: string | null, now: Date) {
+export async function cashTaken(tx: Tx, invoiceId: string | null, patientId: string | null, now: Date) {
   const dayStart = istInstant(dateIST(now), 0);
   const [onBill, today] = await Promise.all([
-    tx.billingPayment.aggregate({
-      where: { invoiceId, mode: 'CASH', status: 'CONFIRMED' },
-      _sum: { amount: true },
-    }),
+    invoiceId
+      ? tx.billingPayment.aggregate({
+          where: { invoiceId, mode: 'CASH', status: 'CONFIRMED' },
+          _sum: { amount: true },
+        })
+      : { _sum: { amount: 0n } },
     patientId
       ? tx.billingPayment.aggregate({
           where: { patientId, mode: 'CASH', status: 'CONFIRMED', receivedAt: { gte: dayStart } },
@@ -1549,7 +1600,7 @@ export async function getPayment(id: string) {
     },
   });
   if (!p) throw notFound('PAYMENT_NOT_FOUND', 'Payment not found.');
-  return toPayment(p, p.invoice.invoiceNo);
+  return toPayment(p, p.invoice?.invoiceNo ?? null);
 }
 
 // ================================================================================================================
@@ -1560,8 +1611,15 @@ export async function getPayment(id: string) {
 export async function requestRefund(input: In<typeof S.RequestRefund>, meta: Meta) {
   const payment = await prisma.billingPayment.findUnique({ where: { id: input.paymentId } });
   if (!payment) throw notFound('PAYMENT_NOT_FOUND', 'Payment not found.');
+  if (!payment.invoiceId) {
+    throw conflict(
+      'DEPOSIT_REFUND',
+      'This is an inpatient deposit: refund it from the inpatient account (deposit excess).',
+    );
+  }
+  const invoiceId = payment.invoiceId;
   return prisma.$transaction(async (tx) => {
-    const inv = await lockInvoice(tx, payment.invoiceId);
+    const inv = await lockInvoice(tx, invoiceId);
     if (inv.status !== 'FINAL') throw conflict('INVALID_STATUS', 'Refunds are only on final bills.');
     if (payment.status !== 'CONFIRMED') throw conflict('INVALID_STATUS', 'This payment was reversed.');
     const reserved = inv.refunds
@@ -1599,9 +1657,14 @@ export async function listRefunds(q: In<typeof S.RefundListQuery>) {
 }
 
 async function lockRefund(tx: Tx, id: string) {
-  const found = await tx.billingRefund.findUnique({ where: { id }, select: { invoiceId: true } });
+  const found = await tx.billingRefund.findUnique({
+    where: { id },
+    select: { invoiceId: true, accountId: true },
+  });
   if (!found) throw notFound('REFUND_NOT_FOUND', 'Refund not found.');
-  await lockInvoice(tx, found.invoiceId);
+  if (found.invoiceId) await lockInvoice(tx, found.invoiceId);
+  // a deposit refund (A14) waits on its inpatient account instead
+  else await tx.$queryRaw`SELECT id FROM billing_ip_accounts WHERE id = ${found.accountId}::uuid FOR UPDATE`;
   return tx.billingRefund.findUniqueOrThrow({ where: { id } });
 }
 
@@ -1661,10 +1724,12 @@ export async function payRefund(id: string, input: In<typeof S.PayRefund>, meta:
         reference: input.reference ?? null,
       },
     });
-    await tx.billingInvoice.update({
-      where: { id: r.invoiceId },
-      data: { refunded: { increment: r.amount } },
-    });
+    if (r.invoiceId) {
+      await tx.billingInvoice.update({
+        where: { id: r.invoiceId },
+        data: { refunded: { increment: r.amount } },
+      });
+    }
     const after = toRefund(row);
     await audit(tx, {
       ...meta,
@@ -1685,6 +1750,13 @@ export async function payRefund(id: string, input: In<typeof S.PayRefund>, meta:
 /** A payment with its bill and patient, for the receipt. */
 export async function receiptData(paymentId: string) {
   const payment = await getPayment(paymentId);
-  const invoice = await getInvoice(payment.invoiceId);
-  return { payment, invoice };
+  const invoice = payment.invoiceId ? await getInvoice(payment.invoiceId) : null;
+  // an inpatient deposit (A14): the patient and IP number from its account
+  let deposit: { ipNo: string; patient: { uhid: string; fullName: string } | null } | null = null;
+  if (payment.accountId) {
+    const acc = await prisma.billingIpAccount.findUniqueOrThrow({ where: { id: payment.accountId } });
+    const p = (await patientBriefs([acc.patientId])).get(acc.patientId);
+    deposit = { ipNo: acc.ipNo, patient: p ? { uhid: p.uhid, fullName: p.fullName } : null };
+  }
+  return { payment, invoice, deposit };
 }

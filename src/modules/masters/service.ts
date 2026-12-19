@@ -582,26 +582,42 @@ export type BillingService = {
   gstRateBp: number;
   hsnSac: string | null;
   isActive: boolean;
+  /** the rate-list category (inpatient packages and company exclusions match on it, A14) */
+  categoryId: string;
 };
+
+const toBillingService = (s: {
+  id: string;
+  code: string;
+  name: string;
+  rate: bigint;
+  gstRateBp: number;
+  hsnSac: string | null;
+  isActive: boolean;
+  categoryId: string;
+}): BillingService => ({
+  id: s.id,
+  code: s.code,
+  name: s.name,
+  rate: toPaise(s.rate),
+  gstRateBp: s.gstRateBp,
+  hsnSac: s.hsnSac,
+  isActive: s.isActive,
+  categoryId: s.categoryId,
+});
+
+/** Rate-list services by code (the daily bed / nursing services of inpatient billing, A14). */
+export async function servicesByCode(codes: readonly string[]): Promise<Map<string, BillingService>> {
+  if (!codes.length) return new Map();
+  const rows = await prisma.mastersService.findMany({ where: { code: { in: [...new Set(codes)] } } });
+  return new Map(rows.map((s) => [s.code, toBillingService(s)]));
+}
 
 /** Rate-list services by id (active or not; billing refuses inactive ones itself), with the rate in paise. */
 export async function servicesForBilling(ids: readonly string[]): Promise<Map<string, BillingService>> {
   if (!ids.length) return new Map();
   const rows = await prisma.mastersService.findMany({ where: { id: { in: [...new Set(ids)] } } });
-  return new Map(
-    rows.map((s) => [
-      s.id,
-      {
-        id: s.id,
-        code: s.code,
-        name: s.name,
-        rate: toPaise(s.rate),
-        gstRateBp: s.gstRateBp,
-        hsnSac: s.hsnSac,
-        isActive: s.isActive,
-      },
-    ]),
-  );
+  return new Map(rows.map((s) => [s.id, toBillingService(s)]));
 }
 
 /** A payer type by id, or by code (e.g. "CASH" for a self-paying patient); null when there is none. */

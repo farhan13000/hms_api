@@ -769,6 +769,7 @@ export async function signIpNote(id: string, meta: Meta) {
             rate: doctor.consultationFee,
             sourceModule: 'IPD_VISIT',
             sourceRef: id,
+            admissionId: before.admissionId,
           },
           meta,
         );
