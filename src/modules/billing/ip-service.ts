@@ -779,6 +779,19 @@ export async function listAccounts(q: In<typeof S.IpAccountListQuery>) {
   };
 }
 
+/**
+ * Cancels the stay's draft bills (their charges come back open), inside the caller's transaction. A change that
+ * alters what the bill covers or who pays (package, company) makes the drafts wrong, so the bill is made again
+ * (the checklist's BILL_MADE item shows it). A pending discount on a draft blocks this (409 DISCOUNT_PENDING).
+ */
+async function dropDrafts(tx: Tx, account: AccountRow, reason: string, meta: Meta) {
+  const drafts = await tx.billingInvoice.findMany({
+    where: { admissionId: account.admissionId, status: 'DRAFT' },
+    select: { id: true },
+  });
+  for (const d of drafts) await cancelLocked(tx, await lockInvoice(tx, d.id), reason, meta);
+}
+
 // ================================================================================================================
 // Deposits, package, payer, desk services
 // ================================================================================================================
@@ -844,6 +857,7 @@ export async function setPackage(id: string, input: In<typeof S.SetPackage>, met
     const account = await lockAccount(tx, id);
     if (account.status !== 'OPEN') throw notOpen(account.status);
     if (account.packageId === (pkg?.id ?? null)) return;
+    await dropDrafts(tx, account, 'Package changed: make the bill again', meta);
     if (account.packageChargeRef) {
       const { count } = await tx.billingCharge.updateMany({
         where: { sourceModule: PACKAGE_SOURCE, sourceRef: account.packageChargeRef, status: 'OPEN' },
@@ -890,6 +904,8 @@ export async function setPayer(id: string, input: In<typeof S.SetPayer>, meta: M
   await prisma.$transaction(async (tx) => {
     const account = await lockAccount(tx, id);
     if (account.status !== 'OPEN') throw notOpen(account.status);
+    if (account.corporateId === input.corporateId) return;
+    await dropDrafts(tx, account, 'Payer changed: make the bill again', meta);
     await tx.billingIpAccount.update({ where: { id }, data: { corporateId: input.corporateId } });
     await audit(tx, {
       ...meta,
@@ -1076,13 +1092,7 @@ export async function makeBill(id: string, meta: Meta) {
     if (terms.corporate && !corporateType) {
       throw unprocessable('PAYER_TYPE_NOT_FOUND', 'The CORPORATE payer type is missing: run the seed.');
     }
-    const drafts = await tx.billingInvoice.findMany({
-      where: { admissionId: account.admissionId, status: 'DRAFT' },
-      select: { id: true },
-    });
-    for (const d of drafts) {
-      await cancelLocked(tx, await lockInvoice(tx, d.id), 'Bill remade', meta);
-    }
+    await dropDrafts(tx, account, 'Bill remade', meta);
     const open = await tx.billingCharge.findMany({
       where: { admissionId: account.admissionId, status: 'OPEN' },
       orderBy: [{ createdAt: 'asc' }, { sourceRef: 'asc' }],
