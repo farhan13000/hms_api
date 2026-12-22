@@ -576,7 +576,7 @@ describe('returns', () => {
     );
     // nothing of that attempt stayed
     expect(await stockOf(main, item.id)).toBe(17);
-  });
+  }, 240_000); // ~35 requests incl. the inpatient bill: slow on the test database
 
   it('discharge returns clear the pharmacy checklist item; the clearance waits while a return is pending', async () => {
     const { a } = await admitPatient(app, cast);
