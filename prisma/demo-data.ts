@@ -238,3 +238,223 @@ export const SERVICES: Row[] = [
   ['MISC-COSMETIC-PEEL', 'Chemical peel (cosmetic)', 'MISC', 'DERM', 2500, 18],
   ['MISC-HAIR-PRP', 'PRP for hair (cosmetic)', 'MISC', 'DERM', 4000, 18],
 ];
+
+// ---- laboratory (A16): a starter catalog for the DEV branch -------------------------------------------------------
+// DEMO VALUES ONLY: common published adult intervals, for trying the screens. Not clinical advice: the hospital's
+// Lab Director replaces every interval, critical limit and measuring range before go-live.
+type LabRange = {
+  sex?: 'M' | 'F' | 'ANY';
+  ageFromDays?: number;
+  ageToDays?: number;
+  low?: number;
+  high?: number;
+  criticalLow?: number;
+  criticalHigh?: number;
+  text?: string;
+};
+export type LabTestRow = {
+  code: string;
+  name: string;
+  department: 'BIOCHEM' | 'HAEM' | 'COAG' | 'IMMUNO' | 'CLIN_PATH';
+  sampleType: 'WHOLE_BLOOD' | 'SERUM' | 'PLASMA' | 'URINE';
+  container: 'EDTA' | 'SST' | 'CITRATE' | 'FLUORIDE' | 'URINE_CUP';
+  unit?: string;
+  decimals?: number;
+  resultType?: 'NUMERIC' | 'TEXT' | 'OPTION' | 'FORMULA';
+  options?: string[];
+  formula?: string;
+  amr?: [number, number];
+  method?: string;
+  service?: string;
+  ranges: LabRange[];
+};
+const ADULT = 18 * 365;
+export const LAB_TESTS: LabTestRow[] = [
+  {
+    code: 'HB',
+    name: 'Haemoglobin',
+    department: 'HAEM',
+    sampleType: 'WHOLE_BLOOD',
+    container: 'EDTA',
+    unit: 'g/dL',
+    method: 'SLS-Hb',
+    amr: [1, 25],
+    service: 'LAB-HB',
+    ranges: [
+      { sex: 'M', ageFromDays: ADULT, low: 13, high: 17, criticalLow: 7, criticalHigh: 20 },
+      { sex: 'F', ageFromDays: ADULT, low: 12, high: 15, criticalLow: 7, criticalHigh: 20 },
+      { ageToDays: ADULT, low: 11, high: 15, criticalLow: 7, criticalHigh: 20 },
+    ],
+  },
+  {
+    code: 'WBC',
+    name: 'Total leucocyte count',
+    department: 'HAEM',
+    sampleType: 'WHOLE_BLOOD',
+    container: 'EDTA',
+    unit: '10³/µL',
+    method: 'Impedance',
+    ranges: [{ low: 4, high: 11, criticalLow: 2, criticalHigh: 30 }],
+  },
+  {
+    code: 'PLT',
+    name: 'Platelet count',
+    department: 'HAEM',
+    sampleType: 'WHOLE_BLOOD',
+    container: 'EDTA',
+    unit: '10³/µL',
+    decimals: 0,
+    method: 'Impedance',
+    ranges: [{ low: 150, high: 410, criticalLow: 20, criticalHigh: 1000 }],
+  },
+  {
+    code: 'PT',
+    name: 'Prothrombin time',
+    department: 'COAG',
+    sampleType: 'PLASMA',
+    container: 'CITRATE',
+    unit: 's',
+    method: 'Clotting',
+    service: 'LAB-PT-INR',
+    ranges: [{ low: 11, high: 13.5, criticalHigh: 30 }],
+  },
+  {
+    code: 'GLU_F',
+    name: 'Glucose, fasting',
+    department: 'BIOCHEM',
+    sampleType: 'PLASMA',
+    container: 'FLUORIDE',
+    unit: 'mg/dL',
+    decimals: 0,
+    method: 'GOD-POD',
+    amr: [10, 600],
+    service: 'LAB-FBS',
+    ranges: [{ low: 70, high: 100, criticalLow: 40, criticalHigh: 450 }],
+  },
+  {
+    code: 'GLU_R',
+    name: 'Glucose, random',
+    department: 'BIOCHEM',
+    sampleType: 'PLASMA',
+    container: 'FLUORIDE',
+    unit: 'mg/dL',
+    decimals: 0,
+    method: 'GOD-POD',
+    amr: [10, 600],
+    service: 'LAB-RBS',
+    ranges: [{ low: 70, high: 140, criticalLow: 40, criticalHigh: 450 }],
+  },
+  {
+    code: 'UREA',
+    name: 'Urea',
+    department: 'BIOCHEM',
+    sampleType: 'SERUM',
+    container: 'SST',
+    unit: 'mg/dL',
+    decimals: 0,
+    method: 'Urease-GLDH',
+    service: 'LAB-UREA',
+    ranges: [{ low: 15, high: 40 }],
+  },
+  {
+    code: 'CREAT',
+    name: 'Creatinine',
+    department: 'BIOCHEM',
+    sampleType: 'SERUM',
+    container: 'SST',
+    unit: 'mg/dL',
+    decimals: 2,
+    method: 'Jaffe',
+    service: 'LAB-CREAT',
+    ranges: [
+      { sex: 'M', low: 0.7, high: 1.3, criticalHigh: 10 },
+      { sex: 'F', low: 0.6, high: 1.1, criticalHigh: 10 },
+    ],
+  },
+  {
+    code: 'K',
+    name: 'Potassium',
+    department: 'BIOCHEM',
+    sampleType: 'SERUM',
+    container: 'SST',
+    unit: 'mmol/L',
+    method: 'ISE',
+    ranges: [{ low: 3.5, high: 5.1, criticalLow: 2.8, criticalHigh: 6.2 }],
+  },
+  {
+    code: 'CHOL',
+    name: 'Cholesterol, total',
+    department: 'BIOCHEM',
+    sampleType: 'SERUM',
+    container: 'SST',
+    unit: 'mg/dL',
+    decimals: 0,
+    method: 'CHOD-PAP',
+    ranges: [{ high: 200 }],
+  },
+  {
+    code: 'HDL',
+    name: 'HDL cholesterol',
+    department: 'BIOCHEM',
+    sampleType: 'SERUM',
+    container: 'SST',
+    unit: 'mg/dL',
+    decimals: 0,
+    method: 'Direct',
+    ranges: [{ low: 40 }],
+  },
+  {
+    code: 'TG',
+    name: 'Triglycerides',
+    department: 'BIOCHEM',
+    sampleType: 'SERUM',
+    container: 'SST',
+    unit: 'mg/dL',
+    decimals: 0,
+    method: 'GPO-PAP',
+    ranges: [{ high: 150 }],
+  },
+  {
+    code: 'LDL',
+    name: 'LDL cholesterol (calculated)',
+    department: 'BIOCHEM',
+    sampleType: 'SERUM',
+    container: 'SST',
+    unit: 'mg/dL',
+    decimals: 0,
+    resultType: 'FORMULA',
+    formula: 'CHOL - HDL - TG / 5',
+    method: 'Friedewald',
+    ranges: [{ high: 100 }],
+  },
+  {
+    code: 'TSH',
+    name: 'TSH',
+    department: 'IMMUNO',
+    sampleType: 'SERUM',
+    container: 'SST',
+    unit: 'µIU/mL',
+    decimals: 2,
+    method: 'CLIA',
+    service: 'LAB-TSH',
+    ranges: [{ low: 0.4, high: 4.5 }],
+  },
+  {
+    code: 'URINE_PROT',
+    name: 'Urine protein',
+    department: 'CLIN_PATH',
+    sampleType: 'URINE',
+    container: 'URINE_CUP',
+    resultType: 'OPTION',
+    options: ['Nil', 'Trace', '1+', '2+', '3+'],
+    ranges: [{ text: 'Nil' }],
+  },
+];
+export const LAB_PANELS: { code: string; name: string; service?: string; tests: string[] }[] = [
+  { code: 'CBC', name: 'Complete blood count', service: 'LAB-CBC', tests: ['HB', 'WBC', 'PLT'] },
+  { code: 'LIPID', name: 'Lipid profile', service: 'LAB-LIPID', tests: ['CHOL', 'HDL', 'TG', 'LDL'] },
+];
+export const LAB_ANALYZERS: { code: string; name: string; department: 'BIOCHEM' | 'HAEM' }[] = [
+  { code: 'CHEM1', name: 'Chemistry analyzer 1', department: 'BIOCHEM' },
+  { code: 'HEM1', name: 'Haematology analyzer 1', department: 'HAEM' },
+];

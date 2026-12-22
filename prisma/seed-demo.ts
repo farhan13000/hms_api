@@ -3,7 +3,17 @@
 // Run `pnpm db:seed` first (roles, admin, number series).
 import { env } from '../src/config/env.js';
 import { prisma } from '../src/lib/prisma.js';
-import { DEPARTMENTS, DOCTORS, HOSPITAL, PAYER_TYPES, SERVICE_CATEGORIES, SERVICES } from './demo-data.js';
+import {
+  DEPARTMENTS,
+  DOCTORS,
+  HOSPITAL,
+  LAB_ANALYZERS,
+  LAB_PANELS,
+  LAB_TESTS,
+  PAYER_TYPES,
+  SERVICE_CATEGORIES,
+  SERVICES,
+} from './demo-data.js';
 
 if (env.DB_BRANCH !== 'dev' || env.NODE_ENV === 'production') {
   console.error(`seed-demo: refusing to load demo data into DB_BRANCH=${env.DB_BRANCH} (dev only).`);
@@ -68,12 +78,82 @@ for (const [code, name, catCode, deptCode, rate, gst = 0] of SERVICES) {
   await prisma.mastersService.upsert({ where: { code }, create: { code, ...data }, update: data });
 }
 
+// Laboratory (A16): tests (ranges only added when a test has none), panels and analyzers. DEMO VALUES ONLY.
+const serviceId = async (code?: string) =>
+  code
+    ? ((await prisma.mastersService.findUnique({ where: { code }, select: { id: true } }))?.id ?? null)
+    : null;
+const labTestId = new Map<string, string>();
+for (const [i, t] of LAB_TESTS.entries()) {
+  const data = {
+    name: t.name,
+    department: t.department,
+    sampleType: t.sampleType,
+    container: t.container,
+    unit: t.unit ?? null,
+    decimals: t.decimals ?? 1,
+    resultType: t.resultType ?? 'NUMERIC',
+    options: t.options ?? [],
+    formula: t.formula ?? null,
+    amrLow: t.amr?.[0] ?? null,
+    amrHigh: t.amr?.[1] ?? null,
+    method: t.method ?? null,
+    serviceId: await serviceId(t.service),
+    sortOrder: i,
+  };
+  const row = await prisma.labTest.upsert({
+    where: { code: t.code },
+    create: { code: t.code, ...data },
+    update: data,
+  });
+  labTestId.set(t.code, row.id);
+  if (!(await prisma.labReferenceRange.count({ where: { testId: row.id } }))) {
+    await prisma.labReferenceRange.createMany({
+      data: t.ranges.map((r) => ({
+        testId: row.id,
+        sex: r.sex ?? 'ANY',
+        ageFromDays: r.ageFromDays ?? null,
+        ageToDays: r.ageToDays ?? null,
+        low: r.low ?? null,
+        high: r.high ?? null,
+        criticalLow: r.criticalLow ?? null,
+        criticalHigh: r.criticalHigh ?? null,
+        text: r.text ?? null,
+      })),
+    });
+  }
+}
+for (const p of LAB_PANELS) {
+  const data = { name: p.name, serviceId: await serviceId(p.service) };
+  const row = await prisma.labPanel.upsert({
+    where: { code: p.code },
+    create: { code: p.code, ...data },
+    update: data,
+  });
+  await prisma.labPanelTest.deleteMany({ where: { panelId: row.id } });
+  await prisma.labPanelTest.createMany({
+    data: p.tests.map((c, i) => {
+      const testId = labTestId.get(c);
+      if (!testId) throw new Error(`demo data: unknown lab test ${c}`);
+      return { panelId: row.id, testId, sortOrder: i };
+    }),
+  });
+}
+for (const a of LAB_ANALYZERS) {
+  await prisma.labAnalyzer.upsert({
+    where: { code: a.code },
+    create: a,
+    update: { name: a.name, department: a.department },
+  });
+}
+
 // The profile is only created, never overwritten (the hospital may have entered its real details).
 const profile = await prisma.mastersHospitalProfile.findUnique({ where: { id: 1 } });
 if (!profile) await prisma.mastersHospitalProfile.create({ data: { id: 1, ...HOSPITAL } });
 
 console.log(
   `seed-demo: ${DEPARTMENTS.length} departments, ${DOCTORS.length} doctors, ${SERVICE_CATEGORIES.length} categories, ` +
-    `${SERVICES.length} services, ${PAYER_TYPES.length} payer types${profile ? '' : ', hospital profile'}`,
+    `${SERVICES.length} services, ${PAYER_TYPES.length} payer types, ${LAB_TESTS.length} lab tests, ` +
+    `${LAB_PANELS.length} lab panels${profile ? '' : ', hospital profile'}`,
 );
 await prisma.$disconnect();
