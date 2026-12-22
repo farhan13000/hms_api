@@ -367,3 +367,29 @@ export async function verifyWitness(
   }
   return { id: user.id, username: user.username };
 }
+
+/**
+ * The signed-in user types their password again to sign (lab authorisation, A16: the e-sign). Throws 422
+ * SIGNATURE_INVALID on a wrong password; like the witness check, a wrong password counts toward the login lockout.
+ */
+export async function confirmOwnPassword(userId: string, password: string): Promise<void> {
+  const invalid = (detail: string) =>
+    new AppError(422, 'SIGNATURE_INVALID', detail, [{ path: 'body.password', message: detail }]);
+  const user = await prisma.authUser.findUnique({ where: { id: userId } });
+  if (!user || !user.isActive) throw invalid('Your account cannot sign.');
+  const now = new Date();
+  if (user.lockedUntil && user.lockedUntil > now) throw invalid('Your account is locked for a while.');
+  if (!(await verifyPassword(user.passwordHash, password))) {
+    const lockUntil = new Date(now.getTime() + LOCK_MINUTES * 60_000);
+    await prisma.$executeRaw`
+      UPDATE auth_users SET
+        failed_logins = CASE WHEN failed_logins + 1 >= ${MAX_FAILED_LOGINS} THEN 0 ELSE failed_logins + 1 END,
+        locked_until  = CASE WHEN failed_logins + 1 >= ${MAX_FAILED_LOGINS}
+                             THEN ${lockUntil}::timestamptz ELSE locked_until END
+      WHERE id = ${user.id}::uuid`;
+    throw invalid('The password is wrong.');
+  }
+  if (user.failedLogins > 0) {
+    await prisma.authUser.update({ where: { id: user.id }, data: { failedLogins: 0 } });
+  }
+}

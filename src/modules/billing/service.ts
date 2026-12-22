@@ -122,6 +122,71 @@ export async function addCharge(tx: Tx, c: ChargeInput, meta: Meta) {
   return { charge: toCharge(row), created: count === 1 };
 }
 
+/**
+ * Where some charges of a module stand, by source_ref (lab, A16: may an OPD sample be collected?). `settled` = on a
+ * FINAL bill with nothing left to pay (net - paid - payer share <= 0). A charge never made is missing from the map.
+ */
+export async function chargeStates(sourceModule: string, refs: readonly string[], db: Tx = prisma) {
+  if (!refs.length) return new Map<string, ChargeState>();
+  const rows = await db.billingCharge.findMany({
+    where: { sourceModule, sourceRef: { in: [...new Set(refs)] } },
+    include: { invoice: { select: { status: true, invoiceNo: true, net: true, paid: true, payerShare: true } } },
+  });
+  return new Map<string, ChargeState>(
+    rows.map((c) => [
+      c.sourceRef,
+      {
+        chargeId: c.id,
+        status: c.status,
+        admissionId: c.admissionId,
+        invoiceNo: c.invoice?.invoiceNo ?? null,
+        settled:
+          c.status === 'BILLED' &&
+          c.invoice?.status === 'FINAL' &&
+          c.invoice.net - c.invoice.paid - c.invoice.payerShare <= 0n,
+      },
+    ]),
+  );
+}
+export type ChargeState = {
+  chargeId: string;
+  status: 'OPEN' | 'BILLED' | 'CANCELLED';
+  admissionId: string | null;
+  invoiceNo: string | null;
+  settled: boolean;
+};
+
+/**
+ * Cancels a module's charge that is not on a bill yet, inside the caller's transaction (a lab test cancelled before
+ * collection, A16). Returns "cancelled", "absent" (never charged or already cancelled) or "billed" (on a draft or
+ * final bill: the bill has to change first; a refund goes through billing).
+ */
+export async function cancelOpenCharge(
+  tx: Tx,
+  ref: { sourceModule: string; sourceRef: string },
+  reason: string,
+  meta: Meta,
+): Promise<'cancelled' | 'absent' | 'billed'> {
+  const c = await tx.billingCharge.findUnique({
+    where: { sourceModule_sourceRef: { sourceModule: ref.sourceModule, sourceRef: ref.sourceRef } },
+  });
+  if (!c || c.status === 'CANCELLED') return 'absent';
+  const { count } = await tx.billingCharge.updateMany({
+    where: { id: c.id, status: 'OPEN' },
+    data: { status: 'CANCELLED', cancelReason: reason },
+  });
+  if (!count) return 'billed';
+  await audit(tx, {
+    ...meta,
+    action: 'cancel',
+    entity: 'billing_charge',
+    entityId: c.id,
+    before: { status: c.status },
+    after: { status: 'CANCELLED', reason },
+  });
+  return 'cancelled';
+}
+
 export type ChargeRow = Prisma.BillingChargeGetPayload<object>;
 export const toCharge = (c: ChargeRow) => ({
   id: c.id,

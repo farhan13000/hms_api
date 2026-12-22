@@ -678,6 +678,22 @@ export async function patientBriefs(ids: readonly string[]) {
 }
 
 /**
+ * What the lab needs to choose a reference range and to label a tube (A16): the brief, the date of birth (null when
+ * not recorded) and the record status. Missing ids are absent from the map.
+ */
+export async function patientsForLab(ids: readonly string[]) {
+  if (!ids.length) return new Map<string, LabPatient>();
+  const rows = await prisma.patientPatient.findMany({
+    where: { id: { in: [...new Set(ids)] } },
+    select: briefSelect,
+  });
+  return new Map<string, LabPatient>(
+    rows.map((r) => [r.id, { ...toBrief(r), status: r.status, dateOfBirth: r.dateOfBirth ?? null }]),
+  );
+}
+export type LabPatient = ReturnType<typeof toBrief> & { status: string; dateOfBirth: Date | null };
+
+/**
  * A patient who may be admitted (IPD, A11): the same blocking as patientForVisit, plus the MLC flag that the
  * admission copies and the date of birth for the paediatric-ward rule.
  */
