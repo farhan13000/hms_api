@@ -116,6 +116,28 @@ export const SETTINGS = {
     description:
       'Warn when the bill reaches this share of the approved amount (8500 = 85 %): ask for an enhancement',
   }),
+  'lab.collectBeforePayment': define({
+    schema: z.boolean(),
+    default: true,
+    description:
+      'OPD samples are collected only once the lab charge is on a paid bill (spec BR-03); inpatients are billed on their account',
+  }),
+  'lab.statSkipsPayment': define({
+    schema: z.boolean(),
+    default: true,
+    description: 'A STAT order may be collected before payment (emergency)',
+  }),
+  'lab.criticalEscalationMinutes': define({
+    schema: z.number().int().min(5).max(120),
+    default: 15,
+    description:
+      'A critical result without a call after this many minutes is marked for escalation (spec BR-08)',
+  }),
+  'lab.criticalCallTargetMinutes': define({
+    schema: z.number().int().min(5).max(240),
+    default: 30,
+    description: 'Target time from a critical result to the call (quality indicator)',
+  }),
   'pharmacy.nearExpiryDays': define({
     schema: z.number().int().min(1).max(365),
     default: 90,

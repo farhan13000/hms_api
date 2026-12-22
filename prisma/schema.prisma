@@ -3135,3 +3135,530 @@ model NursingMarDose {
   @@index([admissionId, scheduledAt])
   @@map("nursing_mar_doses")
 }
+
+// ================================================================================================================
+// M06 Laboratory (A16): test master, orders, samples, results, critical calls, reports, IQC
+// ================================================================================================================
+
+enum LabDepartment {
+  BIOCHEM
+  HAEM
+  COAG
+  IMMUNO
+  MICRO
+  HISTO
+  CYTO
+  CLIN_PATH
+  MOLECULAR
+}
+
+enum LabSampleType {
+  WHOLE_BLOOD
+  SERUM
+  PLASMA
+  URINE
+  STOOL
+  CSF
+  FLUID
+  SWAB
+  OTHER
+}
+
+/// tube / container; the order of draw lives in rules.ts (citrate → serum → heparin → EDTA → fluoride)
+enum LabContainer {
+  CITRATE
+  SST
+  PLAIN
+  HEPARIN
+  EDTA
+  FLUORIDE
+  URINE_CUP
+  STOOL_CUP
+  STERILE
+  OTHER
+}
+
+enum LabResultType {
+  NUMERIC
+  TEXT
+  OPTION
+  FORMULA
+}
+
+enum LabRangeSex {
+  M
+  F
+  ANY
+}
+
+enum LabDeltaKind {
+  ABS
+  PCT
+}
+
+/// One test of the lab (spec data model lab_test). The price comes from its rate-list service.
+model LabTest {
+  id            String              @id @default(uuid(7)) @db.Uuid
+  code          String              @unique
+  name          String
+  loinc         String?
+  department    LabDepartment
+  sampleType    LabSampleType       @map("sample_type")
+  container     LabContainer
+  minVolumeMl   Decimal?            @map("min_volume_ml") @db.Decimal(5, 1)
+  method        String?
+  unit          String?
+  resultType    LabResultType       @default(NUMERIC) @map("result_type")
+  /// OPTION tests: the choices (e.g. ["Positive", "Negative"])
+  options       String[]            @default([])
+  /// FORMULA tests: an expression over other test codes, e.g. "TC - HDL - TG / 5"
+  formula       String?
+  decimals      Int                 @default(1)
+  /// measurable range of the method (AMR): outside it a value needs "<" / ">" or a dilution
+  amrLow        Decimal?            @map("amr_low") @db.Decimal(14, 4)
+  amrHigh       Decimal?            @map("amr_high") @db.Decimal(14, 4)
+  tatStatMin    Int                 @default(60) @map("tat_stat_min")
+  tatRoutineMin Int                 @default(180) @map("tat_routine_min")
+  /// delta check against the patient's previous result (spec "delta"): ABS = units, PCT = percent
+  deltaKind     LabDeltaKind?       @map("delta_kind")
+  deltaValue    Decimal?            @map("delta_value") @db.Decimal(14, 4)
+  deltaHours    Int?                @map("delta_hours")
+  /// on the auto-verify list (A17 runs the rules)
+  autoVerify    Boolean             @default(false) @map("auto_verify")
+  /// NABL accredited scope: the report marks it
+  nablScope     Boolean             @default(false) @map("nabl_scope")
+  /// 3 = HIV / genetic (ordering doctor and lab only)
+  privacyTier   Int                 @default(1) @map("privacy_tier")
+  /// rate-list service billed when the test is ordered on its own
+  serviceId     String?             @map("service_id") @db.Uuid
+  sortOrder     Int                 @default(0) @map("sort_order")
+  isActive      Boolean             @default(true) @map("is_active")
+  createdAt     DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+  ranges        LabReferenceRange[]
+  panelTests    LabPanelTest[]
+
+  @@index([department, isActive])
+  @@map("lab_tests")
+}
+
+/// Reference interval and critical limits by sex, age (in days, so newborns work) and condition (e.g. PREGNANT).
+model LabReferenceRange {
+  id            String      @id @default(uuid(7)) @db.Uuid
+  testId        String      @map("test_id") @db.Uuid
+  test          LabTest     @relation(fields: [testId], references: [id], onDelete: Restrict)
+  sex           LabRangeSex @default(ANY)
+  /// from this age in days (inclusive) to age_to_days (exclusive); null = no bound
+  ageFromDays   Int?        @map("age_from_days")
+  ageToDays     Int?        @map("age_to_days")
+  condition     String?
+  low           Decimal?    @db.Decimal(14, 4)
+  high          Decimal?    @db.Decimal(14, 4)
+  criticalLow   Decimal?    @map("critical_low") @db.Decimal(14, 4)
+  criticalHigh  Decimal?    @map("critical_high") @db.Decimal(14, 4)
+  /// qualitative interval as printed, e.g. "Negative"
+  text          String?
+  effectiveFrom DateTime    @default(now()) @map("effective_from") @db.Date
+  isActive      Boolean     @default(true) @map("is_active")
+  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([testId, isActive])
+  @@map("lab_reference_ranges")
+}
+
+enum LabPanelType {
+  PANEL
+  PROFILE
+}
+
+/// Tests ordered together and billed as one (LFT, KFT, health profiles).
+model LabPanel {
+  id          String         @id @default(uuid(7)) @db.Uuid
+  code        String         @unique
+  name        String
+  type        LabPanelType   @default(PANEL)
+  serviceId   String?        @map("service_id") @db.Uuid
+  /// stored for later: e.g. [{if: "TSH > 4.5", add: "FT4"}] (A17 runs reflex rules)
+  reflexRules Json?          @map("reflex_rules")
+  isActive    Boolean        @default(true) @map("is_active")
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+  tests       LabPanelTest[]
+
+  @@map("lab_panels")
+}
+
+model LabPanelTest {
+  panelId   String   @map("panel_id") @db.Uuid
+  panel     LabPanel @relation(fields: [panelId], references: [id], onDelete: Cascade)
+  testId    String   @map("test_id") @db.Uuid
+  test      LabTest  @relation(fields: [testId], references: [id], onDelete: Restrict)
+  sortOrder Int      @default(0) @map("sort_order")
+
+  @@id([panelId, testId])
+  @@map("lab_panel_tests")
+}
+
+enum LabAnalyzerStatus {
+  ONLINE
+  OFFLINE
+  SERVICE
+}
+
+/// An instrument (QC is kept per analyzer and test; interfacing comes in A17).
+model LabAnalyzer {
+  id         String            @id @default(uuid(7)) @db.Uuid
+  code       String            @unique
+  name       String
+  department LabDepartment
+  status     LabAnalyzerStatus @default(ONLINE)
+  isActive   Boolean           @default(true) @map("is_active")
+  createdAt  DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("lab_analyzers")
+}
+
+enum LabOrderSource {
+  OPD
+  WALK_IN
+  IPD
+}
+
+enum LabPriority {
+  ROUTINE
+  URGENT
+  STAT
+}
+
+/// A lab order: from an OPD visit, a walk-in at the lab counter, or an inpatient EMR LAB order.
+model LabOrder {
+  id           String         @id @default(uuid(7)) @db.Uuid
+  orderNo      String         @unique @map("order_no")
+  patientId    String         @map("patient_id") @db.Uuid
+  source       LabOrderSource
+  visitId      String?        @map("visit_id") @db.Uuid
+  admissionId  String?        @map("admission_id") @db.Uuid
+  /// the inpatient EMR order it came from (one lab order per EMR order)
+  emrOrderId   String?        @unique @map("emr_order_id") @db.Uuid
+  priority     LabPriority    @default(ROUTINE)
+  /// masters doctor who ordered (null for a walk-in without a referring doctor)
+  doctorId     String?        @map("doctor_id") @db.Uuid
+  referredBy   String?        @map("referred_by")
+  clinicalInfo String         @default("") @map("clinical_info")
+  /// pregnancy for the reference range ("PREGNANT"), set from the order
+  condition    String?
+  orderedById  String         @map("ordered_by_id") @db.Uuid
+  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+  lines        LabOrderLine[]
+  items        LabOrderItem[]
+  samples      LabSample[]
+  reports      LabReport[]
+
+  @@index([patientId, createdAt])
+  @@index([admissionId])
+  @@index([visitId])
+  @@map("lab_orders")
+}
+
+enum LabLineStatus {
+  ACTIVE
+  CANCELLED
+}
+
+/// What was ordered and billed: one test on its own, or a panel (its tests become order items).
+model LabOrderLine {
+  id           String         @id @default(uuid(7)) @db.Uuid
+  orderId      String         @map("order_id") @db.Uuid
+  order        LabOrder       @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  testId       String?        @map("test_id") @db.Uuid
+  panelId      String?        @map("panel_id") @db.Uuid
+  code         String
+  name         String
+  status       LabLineStatus  @default(ACTIVE)
+  /// billing charge source_ref (LAB + this line id); null when the line has no rate-list service
+  chargeRef    String?        @map("charge_ref")
+  cancelReason String?        @map("cancel_reason")
+  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  items        LabOrderItem[]
+
+  @@index([orderId])
+  @@map("lab_order_lines")
+}
+
+enum LabItemStatus {
+  ORDERED
+  COLLECTED
+  RECEIVED
+  RESULTED
+  VERIFIED
+  AUTHORISED
+  REJECTED
+  CANCELLED
+}
+
+/// One test of an order (spec lab_order_item); carries the stage times for TAT.
+model LabOrderItem {
+  id            String        @id @default(uuid(7)) @db.Uuid
+  orderId       String        @map("order_id") @db.Uuid
+  order         LabOrder      @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  lineId        String        @map("line_id") @db.Uuid
+  line          LabOrderLine  @relation(fields: [lineId], references: [id], onDelete: Restrict)
+  testId        String        @map("test_id") @db.Uuid
+  status        LabItemStatus @default(ORDERED)
+  sampleId      String?       @map("sample_id") @db.Uuid
+  sample        LabSample?    @relation(fields: [sampleId], references: [id], onDelete: Restrict)
+  /// the item this one recollects after a rejection
+  recollectOfId String?       @map("recollect_of_id") @db.Uuid
+  cancelReason  String?       @map("cancel_reason")
+  collectedAt   DateTime?     @map("collected_at") @db.Timestamptz(3)
+  receivedAt    DateTime?     @map("received_at") @db.Timestamptz(3)
+  resultedAt    DateTime?     @map("resulted_at") @db.Timestamptz(3)
+  verifiedAt    DateTime?     @map("verified_at") @db.Timestamptz(3)
+  authorisedAt  DateTime?     @map("authorised_at") @db.Timestamptz(3)
+  createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+  results       LabResult[]
+
+  @@index([orderId])
+  @@index([status, createdAt])
+  @@index([sampleId])
+  @@map("lab_order_items")
+}
+
+enum LabSampleStatus {
+  LABELLED
+  COLLECTED
+  NOT_COLLECTED
+  RECEIVED
+  REJECTED
+  CANCELLED
+}
+
+enum LabRejectReason {
+  HAEMOLYSED
+  CLOTTED
+  INSUFFICIENT
+  WRONG_TUBE
+  MISLABELLED
+  DELAYED
+  OTHER
+}
+
+/// One tube (spec sample): S261222-00412, an aliquot S261222-00412-A1.
+model LabSample {
+  id                 String           @id @default(uuid(7)) @db.Uuid
+  sampleNo           String           @unique @map("sample_no")
+  parentId           String?          @map("parent_id") @db.Uuid
+  orderId            String           @map("order_id") @db.Uuid
+  order              LabOrder         @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  patientId          String           @map("patient_id") @db.Uuid
+  sampleType         LabSampleType    @map("sample_type")
+  container          LabContainer
+  department         LabDepartment
+  status             LabSampleStatus  @default(LABELLED)
+  collectedAt        DateTime?        @map("collected_at") @db.Timestamptz(3)
+  collectedById      String?          @map("collected_by_id") @db.Uuid
+  site               String?
+  notCollectedReason String?          @map("not_collected_reason")
+  receivedAt         DateTime?        @map("received_at") @db.Timestamptz(3)
+  receivedById       String?          @map("received_by_id") @db.Uuid
+  transportBox       String?          @map("transport_box")
+  transportTempC     Decimal?         @map("transport_temp_c") @db.Decimal(4, 1)
+  rejectReason       LabRejectReason? @map("reject_reason")
+  rejectNote         String?          @map("reject_note")
+  rejectedAt         DateTime?        @map("rejected_at") @db.Timestamptz(3)
+  rejectedById       String?          @map("rejected_by_id") @db.Uuid
+  createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+  items              LabOrderItem[]
+
+  @@index([orderId])
+  @@index([status, department])
+  @@index([patientId])
+  @@map("lab_samples")
+}
+
+/// Daily counter for sample numbers (S + YYMMDD + 5 digits): locked FOR UPDATE inside the caller's transaction.
+model LabSampleCounter {
+  day       String @id
+  nextValue Int    @default(1) @map("next_value")
+
+  @@map("lab_sample_counters")
+}
+
+enum LabFlag {
+  N
+  L
+  H
+  LL
+  HH
+  A
+}
+
+enum LabResultSource {
+  MANUAL
+  ANALYZER
+  IMPORT
+}
+
+enum LabResultStatus {
+  ENTERED
+  VERIFIED
+  AUTHORISED
+  SUPERSEDED
+}
+
+/// A result value. Never overwritten: a rerun or an amendment adds a version and supersedes the old one.
+model LabResult {
+  id             String            @id @default(uuid(7)) @db.Uuid
+  itemId         String            @map("item_id") @db.Uuid
+  item           LabOrderItem      @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  testId         String            @map("test_id") @db.Uuid
+  patientId      String            @map("patient_id") @db.Uuid
+  version        Int               @default(1)
+  valueNum       Decimal?          @map("value_num") @db.Decimal(14, 4)
+  /// "<" or ">" with value_num at the edge of the measurable range
+  qualifier      String?
+  valueText      String?           @map("value_text")
+  unit           String?
+  flag           LabFlag           @default(N)
+  /// the reference interval used, as printed (kept so a later range change does not alter old reports)
+  refLow         Decimal?          @map("ref_low") @db.Decimal(14, 4)
+  refHigh        Decimal?          @map("ref_high") @db.Decimal(14, 4)
+  refText        String?           @map("ref_text")
+  critical       Boolean           @default(false)
+  source         LabResultSource   @default(MANUAL)
+  analyzerId     String?           @map("analyzer_id") @db.Uuid
+  /// 10 = diluted 1:10 (the value is already multiplied back)
+  dilution       Int?
+  deltaPrev      Decimal?          @map("delta_prev") @db.Decimal(14, 4)
+  deltaFail      Boolean           @default(false) @map("delta_fail")
+  comment        String?
+  status         LabResultStatus   @default(ENTERED)
+  enteredById    String            @map("entered_by_id") @db.Uuid
+  enteredAt      DateTime          @default(now()) @map("entered_at") @db.Timestamptz(3)
+  verifiedById   String?           @map("verified_by_id") @db.Uuid
+  verifiedAt     DateTime?         @map("verified_at") @db.Timestamptz(3)
+  authorisedById String?           @map("authorised_by_id") @db.Uuid
+  authorisedAt   DateTime?         @map("authorised_at") @db.Timestamptz(3)
+  /// amendment of an authorised result: why, and which version it replaced
+  amendReason    String?           @map("amend_reason")
+  supersededAt   DateTime?         @map("superseded_at") @db.Timestamptz(3)
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  criticalCalls  LabCriticalCall[]
+
+  @@unique([itemId, version])
+  @@index([patientId, testId, enteredAt])
+  @@index([status])
+  @@map("lab_results")
+}
+
+/// Who was told about a critical result, when, and whether they read it back (spec BR-08).
+model LabCriticalCall {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  resultId     String    @map("result_id") @db.Uuid
+  result       LabResult @relation(fields: [resultId], references: [id], onDelete: Restrict)
+  detectedAt   DateTime  @map("detected_at") @db.Timestamptz(3)
+  informedTo   String    @map("informed_to")
+  role         String
+  phone        String?
+  informedAt   DateTime  @map("informed_at") @db.Timestamptz(3)
+  readBack     Boolean   @map("read_back")
+  note         String?
+  informedById String    @map("informed_by_id") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([resultId])
+  @@index([detectedAt])
+  @@map("lab_critical_calls")
+}
+
+/// An issued report of an order: version 1 first, a new version when more results are authorised or one is amended.
+model LabReport {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  reportNo    String   @map("report_no")
+  version     Int
+  orderId     String   @map("order_id") @db.Uuid
+  order       LabOrder @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  patientId   String   @map("patient_id") @db.Uuid
+  /// the result versions on this report
+  resultIds   String[] @map("result_ids") @db.Uuid
+  amended     Boolean  @default(false)
+  amendReason String?  @map("amend_reason")
+  /// lib/storage key of the PDF and its SHA-256 (tamper check for the QR verify page later)
+  fileKey     String   @map("file_key")
+  sha256      String
+  signedById  String   @map("signed_by_id") @db.Uuid
+  signedAt    DateTime @map("signed_at") @db.Timestamptz(3)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([reportNo, version])
+  @@index([orderId])
+  @@index([patientId, createdAt])
+  @@map("lab_reports")
+}
+
+/// A control material for one test on one analyzer (lot, level, the lab's own mean and SD).
+model LabQcMaterial {
+  id         String     @id @default(uuid(7)) @db.Uuid
+  analyzerId String     @map("analyzer_id") @db.Uuid
+  testId     String     @map("test_id") @db.Uuid
+  lot        String
+  level      Int
+  expiry     DateTime?  @db.Date
+  mean       Decimal    @db.Decimal(14, 4)
+  sd         Decimal    @db.Decimal(14, 4)
+  isActive   Boolean    @default(true) @map("is_active")
+  createdAt  DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  runs       LabQcRun[]
+
+  @@index([analyzerId, testId])
+  @@map("lab_qc_materials")
+}
+
+enum LabQcOutcome {
+  PASS
+  WARN_1_2S
+  REJECT_1_3S
+  REJECT_2_2S
+  REJECT_R_4S
+  REJECT_4_1S
+  REJECT_10X
+}
+
+/// One control value with its Westgard result.
+model LabQcRun {
+  id         String        @id @default(uuid(7)) @db.Uuid
+  materialId String        @map("material_id") @db.Uuid
+  material   LabQcMaterial @relation(fields: [materialId], references: [id], onDelete: Restrict)
+  analyzerId String        @map("analyzer_id") @db.Uuid
+  testId     String        @map("test_id") @db.Uuid
+  value      Decimal       @db.Decimal(14, 4)
+  /// (value - mean) / sd, 3 decimals
+  z          Decimal       @db.Decimal(8, 3)
+  outcome    LabQcOutcome
+  runAt      DateTime      @default(now()) @map("run_at") @db.Timestamptz(3)
+  byId       String        @map("by_id") @db.Uuid
+
+  @@index([analyzerId, testId, runAt])
+  @@index([materialId, runAt])
+  @@map("lab_qc_runs")
+}
+
+/// A QC reject locks the analyzer + test (spec BR-04) until a corrective action and a passing repeat run.
+model LabQcLock {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  analyzerId  String    @map("analyzer_id") @db.Uuid
+  testId      String    @map("test_id") @db.Uuid
+  runId       String    @map("run_id") @db.Uuid
+  lockedAt    DateTime  @default(now()) @map("locked_at") @db.Timestamptz(3)
+  action      String?
+  actionById  String?   @map("action_by_id") @db.Uuid
+  unlockedAt  DateTime? @map("unlocked_at") @db.Timestamptz(3)
+  unlockRunId String?   @map("unlock_run_id") @db.Uuid
+
+  @@unique([analyzerId, testId], map: "lab_qc_locks_open_key", where: raw("unlocked_at IS NULL"))
+  @@map("lab_qc_locks")
+}
