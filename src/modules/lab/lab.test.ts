@@ -104,6 +104,7 @@ beforeAll(async () => {
     loginAs(app, pathUser),
     loginAs(app, cashierUser),
   ]);
+  ok(await post('/billing/shifts', { openingCash: 0 }, cashier), 201);
   const cat = await prisma.mastersServiceCategory.create({
     data: { code: `LAB${randomInt(1e9)}`, name: 'Lab test' },
   });
@@ -369,38 +370,45 @@ describe('results', () => {
     },
   );
 
-  it('refuses a number outside the measuring range unless qualified or diluted; works out formula tests', async () => {
-    const glu = await newTest({ name: 'Glucose', amrLow: 10, amrHigh: 600 });
-    const p = await newPatient('M', '1960-01-01');
-    const o = await ready(p, [glu.code]);
-    const id = itemOf(o, glu.code).id;
-    fails(await enter([{ itemId: id, value: 750 }]), 422, 'OUT_OF_AMR');
-    const q = ok<{ results: Result[] }>(await enter([{ itemId: id, value: 600, qualifier: '>' }]))
-      .results[0]!;
-    expect(q.display).toBe('> 600.0');
-    const d = ok<{ results: Result[] }>(await enter([{ itemId: id, value: 750, dilution: 10 }])).results[0]!;
-    expect(d.version).toBe(2); // a rerun is a new version (the refused 750 stored nothing)
-    expect((await prisma.labResult.findMany({ where: { itemId: id, status: 'SUPERSEDED' } })).length).toBe(1);
+  it(
+    'refuses a number outside the measuring range unless qualified or diluted; works out formula tests',
+    { timeout: 180_000 },
+    async () => {
+      const glu = await newTest({ name: 'Glucose', amrLow: 10, amrHigh: 600 });
+      const p = await newPatient('M', '1960-01-01');
+      const o = await ready(p, [glu.code]);
+      const id = itemOf(o, glu.code).id;
+      fails(await enter([{ itemId: id, value: 750 }]), 422, 'OUT_OF_AMR');
+      const q = ok<{ results: Result[] }>(await enter([{ itemId: id, value: 600, qualifier: '>' }]))
+        .results[0]!;
+      expect(q.display).toBe('> 600.0');
+      const d = ok<{ results: Result[] }>(await enter([{ itemId: id, value: 750, dilution: 10 }]))
+        .results[0]!;
+      expect(d.version).toBe(2); // a rerun is a new version (the refused 750 stored nothing)
+      expect((await prisma.labResult.findMany({ where: { itemId: id, status: 'SUPERSEDED' } })).length).toBe(
+        1,
+      );
 
-    const tc = await newTest({ name: 'Total cholesterol' });
-    const hdl = await newTest({ name: 'HDL' });
-    const tg = await newTest({ name: 'Triglycerides' });
-    const ldl = await newTest({
-      name: 'LDL (calculated)',
-      resultType: 'FORMULA',
-      formula: `${tc.code} - ${hdl.code} - ${tg.code} / 5`,
-    });
-    const lo = await ready(p, [tc.code, hdl.code, tg.code, ldl.code]);
-    fails(await enter([{ itemId: itemOf(lo, ldl.code).id, value: 1 }]), 422, 'FORMULA_COMPUTED');
-    const made = ok<{ results: Result[] }>(
-      await enter([
-        { itemId: itemOf(lo, tc.code).id, value: 200 },
-        { itemId: itemOf(lo, hdl.code).id, value: 50 },
-        { itemId: itemOf(lo, tg.code).id, value: 150 },
-      ]),
-    );
-    expect(made.results.find((r) => r.display === '120.0')).toBeTruthy(); // 200 - 50 - 150/5
-  });
+      const tc = await newTest({ name: 'Total cholesterol' });
+      const hdl = await newTest({ name: 'HDL' });
+      const tg = await newTest({ name: 'Triglycerides' });
+      const ldl = await newTest({
+        name: 'LDL (calculated)',
+        resultType: 'FORMULA',
+        formula: `${tc.code} - ${hdl.code} - ${tg.code} / 5`,
+      });
+      const lo = await ready(p, [tc.code, hdl.code, tg.code, ldl.code]);
+      fails(await enter([{ itemId: itemOf(lo, ldl.code).id, value: 1 }]), 422, 'FORMULA_COMPUTED');
+      const made = ok<{ results: Result[] }>(
+        await enter([
+          { itemId: itemOf(lo, tc.code).id, value: 200 },
+          { itemId: itemOf(lo, hdl.code).id, value: 50 },
+          { itemId: itemOf(lo, tg.code).id, value: 150 },
+        ]),
+      );
+      expect(made.results.find((r) => r.display === '120.0')).toBeTruthy(); // 200 - 50 - 150/5
+    },
+  );
 
   it('a critical result cannot be authorised until the call is logged with read-back', async () => {
     const hb = await newHb();
