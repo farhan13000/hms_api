@@ -224,6 +224,16 @@ export async function findUserStatus(id: string): Promise<{ id: string; isActive
 }
 
 /** Display names of users (for "received by", "approved by" on screens and in other modules). */
+/** Mobile numbers of active staff (lab amendment notices to the ordering doctor, A16). No mobile: absent. */
+export async function userMobiles(ids: readonly string[]) {
+  if (!ids.length) return new Map<string, string>();
+  const rows = await prisma.authUser.findMany({
+    where: { id: { in: [...new Set(ids)] }, isActive: true, mobile: { not: null } },
+    select: { id: true, mobile: true },
+  });
+  return new Map(rows.map((r) => [r.id, r.mobile!]));
+}
+
 export async function userNames(ids: readonly string[]) {
   if (!ids.length) return new Map<string, string>();
   const rows = await prisma.authUser.findMany({

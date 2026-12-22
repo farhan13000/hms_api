@@ -1080,6 +1080,28 @@ export async function setPayer(id: string, input: In<typeof S.SetPayer>, meta: M
  * A rate-list service added at the desk (spec W3 "manual charge"), at the tariff for the patient's current bed
  * category and company, else the rate-list price.
  */
+/**
+ * The rate of a rate-list service for an inpatient today (lab tests charged at collection, A16): the tariff for the
+ * current bed category, corporate and insurer, else the service rate. Paise.
+ */
+export async function ipServiceRate(admissionId: string, service: BillingService): Promise<number> {
+  const account = await ensureAccount(admissionId);
+  const stay = await bedTimeline(admissionId);
+  const policy = await prisma.billingInsurancePolicy.findUnique({
+    where: { accountId: account.id },
+    select: { payerId: true },
+  });
+  return (
+    tariffRate(await tariffRows([service.id]), {
+      serviceId: service.id,
+      category: stay.segments[stay.segments.length - 1]?.category ?? null,
+      corporateId: account.corporateId,
+      insurancePayerId: policy?.payerId ?? null,
+      date: dateIST(),
+    }) ?? service.rate
+  );
+}
+
 export async function addDeskCharge(id: string, input: In<typeof S.AddIpCharge>, meta: Meta) {
   const service = (await servicesForBilling([input.serviceId])).get(input.serviceId);
   if (!service || !service.isActive) {
