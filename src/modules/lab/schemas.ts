@@ -516,7 +516,7 @@ export const OrderListQuery = z.object({
 export const CancelLine = z.object({ reason: Reason });
 
 export const Collect = z.object({
-  patientScan: z.string().trim().min(3).max(40).openapi({
+  patientScan: z.string().trim().min(3).max(64).openapi({
     description: 'Scanned wristband (IP no.) or UHID card: must be this patient (PATIENT_MISMATCH)',
   }),
   collectedAt: DateTime.optional(),
