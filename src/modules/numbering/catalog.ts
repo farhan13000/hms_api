@@ -29,6 +29,7 @@ export const DOC_TYPES = {
     shortFy: false,
   },
   IP_RETURN: { prefix: 'RET', label: 'Medicines returned from a ward', padding: 6, shortFy: false },
+  CLAIM: { prefix: 'CLM', label: 'Insurance / scheme claim', padding: 6, shortFy: false },
 } as const;
 export type DocType = keyof typeof DOC_TYPES;
 export const DOC_TYPE_KEYS = Object.keys(DOC_TYPES) as [DocType, ...DocType[]];

@@ -99,6 +99,23 @@ export const SETTINGS = {
     default: 500,
     description: 'GST on room rent above the threshold, in basis points (500 = 5 %)',
   }),
+  'insurance.associatedSources': define({
+    schema: z.array(z.string().min(1).max(40)).max(30),
+    default: ['IPD_DAILY', 'IPD_VISIT', 'IP_MANUAL'],
+    description:
+      'Charge sources paid in proportion (cap / room rate) when the room is above the policy cap; others (medicines, diagnostics) are not cut. Confirm with the insurance desk.',
+  }),
+  'insurance.capExemptCategories': define({
+    schema: z.array(z.string().min(1).max(20)).max(10),
+    default: ['ICU', 'HDU', 'NICU'],
+    description: 'Bed categories the room rent cap and the proportionate cut do not apply to',
+  }),
+  'insurance.enhancementAlertBp': define({
+    schema: z.number().int().min(1_000).max(10_000),
+    default: 8_500,
+    description:
+      'Warn when the bill reaches this share of the approved amount (8500 = 85 %): ask for an enhancement',
+  }),
   'pharmacy.nearExpiryDays': define({
     schema: z.number().int().min(1).max(365),
     default: 90,
