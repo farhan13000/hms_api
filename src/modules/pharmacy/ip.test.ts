@@ -19,11 +19,12 @@ import { newId } from '../../lib/ids.js';
 import { prisma } from '../../lib/prisma.js';
 import { addDays, dateIST, stringToDbDate } from '../../lib/time.js';
 import { authRouter } from '../auth/routes.js';
+import { billingInpatientRouter } from '../billing/ip-routes.js';
 import { billingRouter } from '../billing/routes.js';
 import { creditCharge } from '../billing/service.js';
 import { emrInpatientRouter } from '../emr/ip-routes.js';
 import { ipdRouter } from '../ipd/routes.js';
-import { ensureCashPayerType } from '../masters/seed.js';
+import { ensureCashPayerType, ensureInpatientBillingMasters } from '../masters/seed.js';
 import { nursingRouter } from '../nursing/routes.js';
 import { stockRouter } from '../stock/routes.js';
 import { ensureMainStore, mainStoreId, moveStock } from '../stock/service.js';
@@ -35,6 +36,7 @@ router.use(ipdRouter);
 router.use(emrInpatientRouter);
 router.use(nursingRouter);
 router.use(billingRouter);
+router.use(billingInpatientRouter);
 router.use(stockRouter);
 router.use(pharmacyInpatientRouter);
 const app = makeApp(router);
@@ -82,6 +84,7 @@ beforeAll(async () => {
   await prisma.$transaction(async (tx) => {
     await ensureMainStore(tx);
     await ensureCashPayerType(tx);
+    await ensureInpatientBillingMasters(tx);
   });
   main = await mainStoreId();
   const p1 = await createTestUser({ roles: ['PHARMACIST'] });
@@ -455,7 +458,7 @@ describe('issue to the ward', () => {
 
 describe('returns', () => {
   it('a return credits the patient’s charge exactly once; resaleable units go back on the shelf; a billed charge needs a credit note', async () => {
-    const { a, patient } = await admitPatient(app, cast);
+    const { a } = await admitPatient(app, cast);
     const { item, batchIds } = await drugWithStock('Pantoprazole', [{ qty: 20, expiryDays: 500 }]);
     const o = await order(a.id, {
       itemId: item.id,
@@ -548,12 +551,11 @@ describe('returns', () => {
     expect(again.created).toBe(false);
     expect((await prisma.billingCharge.findUniqueOrThrow({ where: { id: charge.id } })).creditedQty).toBe(3);
 
-    // the bill takes the 3 units still charged
-    const bill = ok<{ lines: { qty: number; amount: number }[] }>(
-      await post('/billing/invoices', { patientId: patient.id, chargeIds: [charge.id] }, cast.admin),
-      201,
-    );
-    expect(bill.lines.map((l) => l.qty)).toEqual([3]);
+    // the inpatient bill (A14: admission charges are billed only from the stay's account) takes the 3 units still charged
+    const account = ok<{ id: string }>(await get(`/billing/ip-accounts/by-admission/${a.id}`, cast.admin));
+    ok(await post(`/billing/ip-accounts/${account.id}/bill`, {}, cast.admin));
+    const billed = await prisma.billingInvoiceLine.findMany({ where: { chargeId: charge.id } });
+    expect(billed.map((l) => l.qty)).toEqual([3]);
     // once billed, a return is no longer credited on the charge
     const late = ok<IpReturn>(
       await post(
