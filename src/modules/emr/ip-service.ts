@@ -14,6 +14,7 @@ import { admissionForEmr, markSummaryItemDone, type AdmissionForEmr } from '../i
 import { departmentBriefs, doctorBriefs, doctorForEmr, doctorForUser } from '../masters/service.js';
 import { anyDoseGiven, cancelDosesFrom, scheduleDoses, type MarOrder } from '../nursing/mar.js';
 import { isLateEntry, news2, parseOrderFrequency } from '../nursing/rules.js';
+import { cancelFromEmr as cancelLabFromEmr, createFromEmr as createLabFromEmr } from '../lab/service.js';
 import { activeAlerts } from '../patient/service.js';
 import { getAppSetting } from '../settings/service.js';
 import { itemsByIds } from '../stock/service.js';
@@ -240,6 +241,21 @@ export async function createOrder(
     });
     const doses = created.medication ? await scheduleDoses(tx, marOrder(created), slotTimes) : 0;
     await audit(tx, { ...meta, action: 'create', entity: 'emr_order', entityId: created.id, after: created });
+    if (created.category === 'LAB') {
+      // A16: a code naming a lab test / panel (or several, comma separated) makes the lab order now
+      await createLabFromEmr(
+        tx,
+        {
+          emrOrderId: created.id,
+          admissionId,
+          patientId: a.patientId,
+          code: created.code,
+          priority: created.priority,
+          note: created.note,
+        },
+        meta,
+      );
+    }
     return { row: created, scheduled: doses };
   }, IP_TX);
   return toOrder(row, await orderNames([row]), scheduled);
@@ -321,6 +337,7 @@ export async function stopOrder(id: string, input: In<typeof S.StopOrder>, actor
       before: { status: before.status },
       after: { status: after.status, reason: input.reason, dosesCancelled: cancelled },
     });
+    if (before.category === 'LAB') await cancelLabFromEmr(tx, id, input.reason, meta);
     return after;
   }, IP_TX);
   return toOrder(row, await orderNames([row]));
