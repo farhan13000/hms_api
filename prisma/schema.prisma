@@ -874,6 +874,9 @@ model BillingInvoice {
   refunded             BigInt                     @default(0) @map("refunded_paise")
   /// return credit notes (pharmacy returns); never more than net
   credited             BigInt                     @default(0) @map("credited_paise")
+  /// inpatient bill of an insured stay (A15): the part the insurer / scheme pays (the claim); the patient owes
+  /// net - paid - payer_share
+  payerShare           BigInt                     @default(0) @map("payer_share_paise")
   discountReason       BillingDiscountReason?     @map("discount_reason")
   discountNote         String?                    @map("discount_note")
   discountById         String?                    @map("discount_by_id") @db.Uuid
@@ -893,6 +896,7 @@ model BillingInvoice {
   discountRequests     BillingDiscountRequest[]
   creditNotes          BillingCreditNote[]
   adjustments          BillingDepositAdjustment[]
+  claims               BillingClaim[]
 
   @@index([patientId, createdAt])
   @@index([admissionId])
@@ -1110,20 +1114,23 @@ model BillingCorporate {
 /// The inpatient rate of a service by bed category and company, for a period. The most specific row wins
 /// (category + company, company, category, any); without a row the service's rate-list price applies.
 model BillingTariff {
-  id            String            @id @default(uuid(7)) @db.Uuid
-  serviceId     String            @map("service_id") @db.Uuid
+  id               String                 @id @default(uuid(7)) @db.Uuid
+  serviceId        String                 @map("service_id") @db.Uuid
   /// null = any bed category
-  bedCategory   IpdBedCategory?   @map("bed_category")
+  bedCategory      IpdBedCategory?        @map("bed_category")
   /// null = every payer
-  corporateId   String?           @map("corporate_id") @db.Uuid
-  corporate     BillingCorporate? @relation(fields: [corporateId], references: [id], onDelete: Restrict)
-  rate          BigInt            @map("rate_paise")
-  effectiveFrom DateTime          @map("effective_from") @db.Date
+  corporateId      String?                @map("corporate_id") @db.Uuid
+  corporate        BillingCorporate?      @relation(fields: [corporateId], references: [id], onDelete: Restrict)
+  /// an insurer / TPA network or scheme rate list (A15); null = every payer
+  insurancePayerId String?                @map("insurance_payer_id") @db.Uuid
+  insurancePayer   BillingInsurancePayer? @relation(fields: [insurancePayerId], references: [id], onDelete: Restrict)
+  rate             BigInt                 @map("rate_paise")
+  effectiveFrom    DateTime               @map("effective_from") @db.Date
   /// last day it applies; null = open-ended
-  effectiveTo   DateTime?         @map("effective_to") @db.Date
-  isActive      Boolean           @default(true) @map("is_active")
-  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt     DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+  effectiveTo      DateTime?              @map("effective_to") @db.Date
+  isActive         Boolean                @default(true) @map("is_active")
+  createdAt        DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime               @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@index([serviceId, effectiveFrom])
   @@map("billing_tariffs")
@@ -1131,23 +1138,26 @@ model BillingTariff {
 
 /// A fixed-price treatment package (e.g. normal delivery, 3 days, general ward).
 model BillingPackage {
-  id          String             @id @default(uuid(7)) @db.Uuid
-  code        String             @unique
-  name        String
+  id               String                 @id @default(uuid(7)) @db.Uuid
+  code             String                 @unique
+  name             String
   /// paise, the package price (GST exempt: healthcare services)
-  amount      BigInt             @map("amount_paise")
+  amount           BigInt                 @map("amount_paise")
   /// days of stay covered; bed and nursing days past this are billed as extras
-  stayDays    Int                @map("stay_days")
+  stayDays         Int                    @map("stay_days")
   /// the bed category the price is for (null = any)
-  bedCategory IpdBedCategory?    @map("bed_category")
+  bedCategory      IpdBedCategory?        @map("bed_category")
   /// what is covered: [{kind: SERVICE | CATEGORY | SOURCE, ref, qty?, amount?}] (qty / amount: limits)
-  inclusions  Json               @default("[]")
+  inclusions       Json                   @default("[]")
   /// never covered even when an inclusion matches: [{kind, ref}]
-  exclusions  Json               @default("[]")
-  isActive    Boolean            @default(true) @map("is_active")
-  createdAt   DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt   DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
-  accounts    BillingIpAccount[]
+  exclusions       Json                   @default("[]")
+  /// a scheme package (A15, e.g. a PM-JAY HBP code) of this payer; null = a hospital package
+  insurancePayerId String?                @map("insurance_payer_id") @db.Uuid
+  insurancePayer   BillingInsurancePayer? @relation(fields: [insurancePayerId], references: [id], onDelete: Restrict)
+  isActive         Boolean                @default(true) @map("is_active")
+  createdAt        DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime               @updatedAt @map("updated_at") @db.Timestamptz(3)
+  accounts         BillingIpAccount[]
 
   @@map("billing_packages")
 }
@@ -1175,6 +1185,10 @@ model BillingIpAccount {
   deposits             BillingPayment[]
   refunds              BillingRefund[]
   adjustments          BillingDepositAdjustment[]
+  policy               BillingInsurancePolicy?
+  preauths             BillingPreauth[]
+  claims               BillingClaim[]
+  insuranceDocuments   BillingInsuranceDocument[]
 
   @@index([patientId])
   @@index([status])
@@ -1200,6 +1214,255 @@ model BillingDepositAdjustment {
   @@index([paymentId])
   @@index([invoiceId])
   @@map("billing_deposit_adjustments")
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// insurance (A15, spec M08 F5 / F6 / F10 / F11): insurers, TPAs and government schemes, the policy of a stay,
+// pre-authorisation, claims, settlements and AR ageing. Money in paise. Portals (NHCX, PM-JAY TMS, TPA portals) are
+// not connected yet: their reference numbers are typed in (payer_ref).
+// ---------------------------------------------------------------------------------------------------------------
+
+enum BillingInsurancePayerType {
+  INSURER
+  TPA
+  PMJAY
+  CGHS
+  ECHS
+  STATE_SCHEME
+}
+
+enum BillingInsuranceChannel {
+  NHCX
+  TMS
+  PORTAL
+  EMAIL
+}
+
+enum BillingPreauthStatus {
+  DRAFT
+  SENT
+  QUERY
+  APPROVED
+  ENHANCEMENT_SENT
+  FINAL_SENT
+  FINAL_APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum BillingClaimStatus {
+  DRAFT
+  SUBMITTED
+  QUERY
+  SETTLED
+  SHORT_PAID
+  REJECTED
+  APPEALED
+  WRITTEN_OFF
+  RECOVERED
+  CANCELLED
+}
+
+/// An insurer, a TPA or a government scheme. Never deleted: is_active = false.
+model BillingInsurancePayer {
+  id          String                    @id @default(uuid(7)) @db.Uuid
+  code        String                    @unique
+  name        String
+  type        BillingInsurancePayerType
+  channel     BillingInsuranceChannel   @default(PORTAL)
+  gstin       String?
+  /// days after the final bill within which the claim must be submitted
+  claimDays   Int                       @default(30) @map("claim_days")
+  /// TDS the payer usually deducts, basis points (1000 = 10 %)
+  tdsBp       Int                       @default(1000) @map("tds_bp")
+  /// document kinds the payer needs with a pre-authorisation / with a claim
+  preauthDocs String[]                  @default([]) @map("preauth_docs")
+  claimDocs   String[]                  @default([]) @map("claim_docs")
+  isActive    Boolean                   @default(true) @map("is_active")
+  createdAt   DateTime                  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  tariffs     BillingTariff[]
+  packages    BillingPackage[]
+  policies    BillingInsurancePolicy[]  @relation("policyPayer")
+  tpaPolicies BillingInsurancePolicy[]  @relation("policyTpa")
+  claims      BillingClaim[]
+
+  @@map("billing_insurance_payers")
+}
+
+/// The insurance / scheme cover of one stay (captured at admission). One per account.
+model BillingInsurancePolicy {
+  id               String                 @id @default(uuid(7)) @db.Uuid
+  accountId        String                 @unique @map("account_id") @db.Uuid
+  account          BillingIpAccount       @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  /// the insurer or scheme that pays
+  payerId          String                 @map("payer_id") @db.Uuid
+  payer            BillingInsurancePayer  @relation("policyPayer", fields: [payerId], references: [id], onDelete: Restrict)
+  /// the TPA that handles the claim for the insurer (optional)
+  tpaId            String?                @map("tpa_id") @db.Uuid
+  tpa              BillingInsurancePayer? @relation("policyTpa", fields: [tpaId], references: [id], onDelete: Restrict)
+  policyNo         String                 @map("policy_no")
+  /// member / card / beneficiary id (PM-JAY beneficiary id, CGHS card no.)
+  memberId         String?                @map("member_id")
+  holderName       String?                @map("holder_name")
+  validFrom        DateTime?              @map("valid_from") @db.Date
+  validTo          DateTime?              @map("valid_to") @db.Date
+  sumInsured       BigInt?                @map("sum_insured_paise")
+  /// room rent the policy pays per day; null = no cap
+  roomRentCap      BigInt?                @map("room_rent_cap_paise")
+  /// associated charges paid in proportion to cap / room rate when the room is above the cap
+  proportionate    Boolean                @default(true)
+  copayBp          Int                    @default(0) @map("copay_bp")
+  /// false = reimbursement: the patient pays everything, the hospital gives the claim documents
+  cashless         Boolean                @default(true)
+  /// what the payer does not pay: [{kind: SERVICE | CATEGORY | SOURCE, ref}]
+  exclusions       Json                   @default("[]")
+  eligibilityNotes String?                @map("eligibility_notes")
+  createdById      String                 @map("created_by_id") @db.Uuid
+  createdAt        DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime               @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([payerId])
+  @@map("billing_insurance_policies")
+}
+
+/// A pre-authorisation (cashless approval) request and its approved amount. At most one live one per account.
+model BillingPreauth {
+  id          String                     @id @default(uuid(7)) @db.Uuid
+  accountId   String                     @map("account_id") @db.Uuid
+  account     BillingIpAccount           @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  status      BillingPreauthStatus       @default(DRAFT)
+  /// the payer's reference (TPA / NHCX / TMS id), typed in when known
+  payerRef    String?                    @map("payer_ref")
+  icd10       String?
+  procedure   String?
+  /// the hospital's estimate; raised by enhancement requests
+  estimate    BigInt                     @map("estimate_paise")
+  /// the latest approved amount (initial, enhanced or final)
+  approved    BigInt                     @default(0) @map("approved_paise")
+  /// the status a query came in (the reply goes back to it)
+  queryFrom   BillingPreauthStatus?      @map("query_from")
+  createdById String                     @map("created_by_id") @db.Uuid
+  createdAt   DateTime                   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime                   @updatedAt @map("updated_at") @db.Timestamptz(3)
+  events      BillingPreauthEvent[]
+  documents   BillingInsuranceDocument[]
+
+  @@index([accountId, createdAt])
+  @@map("billing_preauths")
+}
+
+/// The status history of a pre-authorisation. Append-only.
+model BillingPreauthEvent {
+  id         String                @id @default(uuid(7)) @db.Uuid
+  preauthId  String                @map("preauth_id") @db.Uuid
+  preauth    BillingPreauth        @relation(fields: [preauthId], references: [id], onDelete: Restrict)
+  action     String
+  fromStatus BillingPreauthStatus? @map("from_status")
+  toStatus   BillingPreauthStatus  @map("to_status")
+  amount     BigInt?               @map("amount_paise")
+  note       String?
+  actorId    String                @map("actor_id") @db.Uuid
+  at         DateTime              @default(now()) @db.Timestamptz(3)
+
+  @@index([preauthId, at])
+  @@map("billing_preauth_events")
+}
+
+/// A file for a pre-authorisation, a claim or an appeal (stored through lib/storage).
+model BillingInsuranceDocument {
+  id           String           @id @default(uuid(7)) @db.Uuid
+  accountId    String           @map("account_id") @db.Uuid
+  account      BillingIpAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  preauthId    String?          @map("preauth_id") @db.Uuid
+  preauth      BillingPreauth?  @relation(fields: [preauthId], references: [id], onDelete: Restrict)
+  claimId      String?          @map("claim_id") @db.Uuid
+  claim        BillingClaim?    @relation(fields: [claimId], references: [id], onDelete: Restrict)
+  kind         String
+  fileKey      String           @map("file_key")
+  contentType  String           @map("content_type")
+  size         Int
+  uploadedById String           @map("uploaded_by_id") @db.Uuid
+  uploadedAt   DateTime         @default(now()) @map("uploaded_at") @db.Timestamptz(3)
+
+  @@index([accountId])
+  @@index([claimId])
+  @@map("billing_insurance_documents")
+}
+
+/// The claim for the payer's share of a final inpatient bill, until it is settled, written off or recovered.
+model BillingClaim {
+  id          String                     @id @default(uuid(7)) @db.Uuid
+  claimNo     String                     @unique @map("claim_no")
+  accountId   String                     @map("account_id") @db.Uuid
+  account     BillingIpAccount           @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  invoiceId   String                     @map("invoice_id") @db.Uuid
+  invoice     BillingInvoice             @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  payerId     String                     @map("payer_id") @db.Uuid
+  payer       BillingInsurancePayer      @relation(fields: [payerId], references: [id], onDelete: Restrict)
+  status      BillingClaimStatus         @default(DRAFT)
+  /// what the payer is asked to pay
+  expected    BigInt                     @map("expected_paise")
+  /// scheme extras the hospital carries (PM-JAY: no money from the patient)
+  absorbed    BigInt                     @default(0) @map("absorbed_paise")
+  /// sums of the settlements (gross = before TDS)
+  settled     BigInt                     @default(0) @map("settled_paise")
+  tds         BigInt                     @default(0) @map("tds_paise")
+  writtenOff  BigInt                     @default(0) @map("written_off_paise")
+  /// moved to the patient's bill
+  recovered   BigInt                     @default(0) @map("recovered_paise")
+  payerRef    String?                    @map("payer_ref")
+  dueBy       DateTime                   @map("due_by") @db.Date
+  submittedAt DateTime?                  @map("submitted_at") @db.Timestamptz(3)
+  queryFrom   BillingClaimStatus?        @map("query_from")
+  createdById String                     @map("created_by_id") @db.Uuid
+  createdAt   DateTime                   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime                   @updatedAt @map("updated_at") @db.Timestamptz(3)
+  events      BillingClaimEvent[]
+  settlements BillingClaimSettlement[]
+  documents   BillingInsuranceDocument[]
+
+  @@index([payerId, status])
+  @@index([accountId])
+  @@map("billing_claims")
+}
+
+/// The status history of a claim. Append-only.
+model BillingClaimEvent {
+  id         String              @id @default(uuid(7)) @db.Uuid
+  claimId    String              @map("claim_id") @db.Uuid
+  claim      BillingClaim        @relation(fields: [claimId], references: [id], onDelete: Restrict)
+  action     String
+  fromStatus BillingClaimStatus? @map("from_status")
+  toStatus   BillingClaimStatus  @map("to_status")
+  amount     BigInt?             @map("amount_paise")
+  note       String?
+  actorId    String              @map("actor_id") @db.Uuid
+  at         DateTime            @default(now()) @db.Timestamptz(3)
+
+  @@index([claimId, at])
+  @@map("billing_claim_events")
+}
+
+/// Money received from the payer for a claim (remittance): gross = net + tds; deductions are what the payer
+/// disallowed, with reasons.
+model BillingClaimSettlement {
+  id          String       @id @default(uuid(7)) @db.Uuid
+  claimId     String       @map("claim_id") @db.Uuid
+  claim       BillingClaim @relation(fields: [claimId], references: [id], onDelete: Restrict)
+  utr         String
+  paidOn      DateTime     @map("paid_on") @db.Date
+  gross       BigInt       @map("gross_paise")
+  tds         BigInt       @default(0) @map("tds_paise")
+  net         BigInt       @map("net_paise")
+  /// [{reason, amount}]
+  deductions  Json         @default("[]")
+  createdById String       @map("created_by_id") @db.Uuid
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([claimId, utr])
+  @@index([paidOn])
+  @@map("billing_claim_settlements")
 }
 
 // ---------------------------------------------------------------------------------------------------------------
