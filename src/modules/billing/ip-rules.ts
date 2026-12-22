@@ -65,6 +65,8 @@ export type TariffRow = {
   serviceId: string;
   bedCategory: string | null;
   corporateId: string | null;
+  /** an insurer / scheme rate (A15); a row has a company or an insurance payer, never both */
+  insurancePayerId: string | null;
   rate: number;
   effectiveFrom: string;
   effectiveTo: string | null;
@@ -73,12 +75,18 @@ export type TariffRow = {
 
 /**
  * The inpatient rate of a service on a date, or null when no tariff row applies (then the rate-list price is used).
- * The most specific row wins: bed category + company, then company, then bed category, then any; on a tie the
- * newest (latest effective-from).
+ * The most specific row wins: bed category + payer, then payer, then bed category, then any; on a tie the
+ * newest (latest effective-from). The payer is the stay's company or its insurer / scheme (A15).
  */
 export function tariffRate(
   rows: readonly TariffRow[],
-  q: { serviceId: string; category: string | null; corporateId: string | null; date: string },
+  q: {
+    serviceId: string;
+    category: string | null;
+    corporateId: string | null;
+    insurancePayerId?: string | null;
+    date: string;
+  },
 ): number | null {
   let best: { score: number; from: string; rate: number } | null = null;
   for (const r of rows) {
@@ -86,7 +94,8 @@ export function tariffRate(
     if (r.effectiveFrom > q.date || (r.effectiveTo !== null && r.effectiveTo < q.date)) continue;
     if (r.bedCategory !== null && r.bedCategory !== q.category) continue;
     if (r.corporateId !== null && r.corporateId !== q.corporateId) continue;
-    const score = (r.corporateId ? 2 : 0) + (r.bedCategory ? 1 : 0);
+    if (r.insurancePayerId !== null && r.insurancePayerId !== (q.insurancePayerId ?? null)) continue;
+    const score = (r.corporateId || r.insurancePayerId ? 2 : 0) + (r.bedCategory ? 1 : 0);
     if (!best || score > best.score || (score === best.score && r.effectiveFrom > best.from)) {
       best = { score, from: r.effectiveFrom, rate: r.rate };
     }

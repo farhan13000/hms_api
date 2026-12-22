@@ -8,6 +8,7 @@
 import { env } from '../src/config/env.js';
 import { prisma } from '../src/lib/prisma.js';
 import { seedAuth } from '../src/modules/auth/seed.js';
+import { ensureSchemes } from '../src/modules/billing/insurance-seed.js';
 import { ensureCashPayerType, ensureInpatientBillingMasters } from '../src/modules/masters/seed.js';
 import { ensureDefaultSeries } from '../src/modules/numbering/service.js';
 import { ensureMainStore } from '../src/modules/stock/service.js';
@@ -30,5 +31,9 @@ console.log(`seed: main store ${store ? 'created' : 'already there'}`);
 const ipMasters = await prisma.$transaction((tx) => ensureInpatientBillingMasters(tx));
 console.log(
   `seed: inpatient billing masters ${ipMasters.length ? `created (${ipMasters.join(', ')})` : 'already there'}`,
+);
+const schemes = await prisma.$transaction((tx) => ensureSchemes(tx));
+console.log(
+  `seed: government schemes ${schemes.length ? `created (${schemes.join(', ')})` : 'already there'}`,
 );
 await prisma.$disconnect();

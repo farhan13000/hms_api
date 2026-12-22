@@ -128,6 +128,7 @@ export async function renderInvoice(d: {
     ['Paid', t.paid],
     ...(t.refunded ? ([['Refunded', -t.refunded]] as [string, number][]) : []),
     ...(t.credited ? ([['Returns credited', -t.credited]] as [string, number][]) : []),
+    ...(t.payerShare ? ([['Insurance / scheme pays', -t.payerShare]] as [string, number][]) : []),
     ['Balance due', t.due, true],
   ];
 

@@ -58,7 +58,7 @@ r.patch(
     res.json(await ip.updateTariff(req.params.id, req.body, meta(req)));
   },
 );
-r.get('/billing/packages', ...view, validate({ query: S.MasterListQuery }), async (req, res) => {
+r.get('/billing/packages', ...view, validate({ query: S.PackageListQuery }), async (req, res) => {
   res.json(await ip.listPackages(req.query));
 });
 r.post(

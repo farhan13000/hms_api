@@ -135,6 +135,9 @@ export const Tariff = registry.register(
     service: Brief,
     bedCategory: BedCategory.nullable().openapi({ description: 'null = any bed category' }),
     corporate: Brief.nullable().openapi({ description: 'null = every payer' }),
+    insurancePayer: Brief.nullable().openapi({
+      description: 'An insurer / scheme rate (A15); null = every payer',
+    }),
     rate: Paise,
     effectiveFrom: IsoDate,
     effectiveTo: IsoDate.nullable(),
@@ -144,6 +147,7 @@ export const Tariff = registry.register(
 export const TariffListQuery = z.object({
   serviceId: Uuid.optional(),
   corporateId: Uuid.optional(),
+  insurancePayerId: Uuid.optional(),
   includeInactive: MasterListQuery.shape.includeInactive,
 });
 export const CreateTariff = registry.register(
@@ -153,6 +157,7 @@ export const CreateTariff = registry.register(
       serviceId: Uuid,
       bedCategory: BedCategory.nullish().transform((v) => v ?? null),
       corporateId: Uuid.nullish().transform((v) => v ?? null),
+      insurancePayerId: Uuid.nullish().transform((v) => v ?? null),
       rate: Paise,
       effectiveFrom: IsoDate,
       effectiveTo: IsoDate.nullish().transform((v) => v ?? null),
@@ -160,6 +165,10 @@ export const CreateTariff = registry.register(
     .refine((t) => !t.effectiveTo || t.effectiveTo >= t.effectiveFrom, {
       message: 'Ends before it starts',
       path: ['effectiveTo'],
+    })
+    .refine((t) => !t.corporateId || !t.insurancePayerId, {
+      message: 'A company rate or an insurer rate, not both',
+      path: ['insurancePayerId'],
     }),
 );
 export const UpdateTariff = registry.register(
@@ -177,11 +186,16 @@ export const Package = registry.register(
     amount: Paise,
     stayDays: z.number().int(),
     bedCategory: BedCategory.nullable(),
+    insurancePayer: Brief.nullable().openapi({
+      description:
+        'A scheme / insurer package (PM-JAY HBP rates …): only for stays with that payer; null = any',
+    }),
     inclusions: z.array(Inclusion),
     exclusions: z.array(Exclusion),
     isActive: z.boolean(),
   }),
 );
+export const PackageListQuery = MasterListQuery.extend({ insurancePayerId: Uuid.optional() });
 export const CreatePackage = registry.register(
   'CreateBillingPackageRequest',
   z.object({
@@ -190,6 +204,7 @@ export const CreatePackage = registry.register(
     amount: Paise,
     stayDays: z.number().int().min(1).max(365),
     bedCategory: BedCategory.nullish().transform((v) => v ?? null),
+    insurancePayerId: Uuid.nullish().transform((v) => v ?? null),
     inclusions: z.array(Inclusion).min(1, 'Say what the package covers').max(100),
     exclusions: z.array(Exclusion).max(100).default([]),
   }),
@@ -222,6 +237,14 @@ const Summary = z.object({
     description: 'What the stay costs: charges - package included + GST, rounded to the rupee',
   }),
   companyShare: Paise.openapi({ description: 'Corporate patient: the part the company pays' }),
+  insuranceShare: Paise.openapi({
+    description:
+      'Insured patient (cashless / scheme): the part the insurer or scheme pays, by the policy split (A15); 0 for reimbursement',
+  }),
+  hospitalAbsorbs: Paise.openapi({
+    description:
+      'Package scheme (PM-JAY …): the part above the package the hospital carries; part of insuranceShare',
+  }),
   patientShare: Paise,
   deposits: Paise.openapi({ description: 'Deposits received' }),
   depositsLeft: Paise.openapi({
@@ -247,6 +270,24 @@ export const IpAccount = registry.register(
     }),
     patient: z.object({ id: Uuid, uhid: z.string(), fullName: z.string() }).nullable(),
     corporate: Brief.nullable(),
+    insurance: z
+      .object({
+        payer: z.object({ id: Uuid, code: z.string(), name: z.string(), type: z.string() }),
+        policyNo: z.string(),
+        cashless: z.boolean(),
+        preauth: z
+          .object({ id: Uuid, status: z.string(), approved: Paise })
+          .nullable()
+          .openapi({ description: 'The live pre-authorisation, if any' }),
+        approved: Paise.nullable().openapi({
+          description: 'The amount approved so far (null: no approval yet)',
+        }),
+        enhancementDue: z.boolean().openapi({
+          description: 'The bill has reached the alert share (85 %) of the approved amount: ask for more',
+        }),
+      })
+      .nullable()
+      .openapi({ description: 'The policy on this stay (A15); null = no insurance' }),
     package: z
       .object({ id: Uuid, code: z.string(), name: z.string(), amount: Paise, stayDays: z.number().int() })
       .nullable(),
@@ -335,7 +376,14 @@ export const CancelIpCharge = registry.register('CancelBillingIpChargeRequest', 
 export const ChecklistItem = registry.register(
   'BillingIpChecklistItem',
   z.object({
-    code: z.enum(['DISCHARGE_ADVISED', 'PHARMACY', 'DAILY_CHARGES', 'BILL_MADE', 'DISCOUNT_DECIDED']),
+    code: z.enum([
+      'DISCHARGE_ADVISED',
+      'PHARMACY',
+      'DAILY_CHARGES',
+      'BILL_MADE',
+      'DISCOUNT_DECIDED',
+      'INSURANCE_APPROVAL',
+    ]),
     ok: z.boolean(),
     detail: z.string(),
   }),
@@ -457,7 +505,7 @@ path('patch', '/billing/tariffs/{id}', 'updateBillingTariff', 'Change a tariff r
   errors: [401, 403, 404, 422],
 });
 path('get', '/billing/packages', 'listBillingPackages', 'Treatment packages', {
-  request: { query: MasterListQuery },
+  request: { query: PackageListQuery },
   ok: [200, 'Packages', z.object({ items: z.array(Package) })],
   errors: [401, 403],
 });

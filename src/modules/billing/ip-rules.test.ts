@@ -124,6 +124,7 @@ describe('tariffRate', () => {
     serviceId: 'bed',
     bedCategory: null,
     corporateId: null,
+    insurancePayerId: null,
     rate: 100,
     effectiveFrom: '2027-01-01',
     effectiveTo: null,
@@ -143,6 +144,13 @@ describe('tariffRate', () => {
     expect(tariffRate(rows, { ...q, category: 'GENERAL', corporateId: 'acme' })).toBe(90);
     expect(tariffRate(rows, q)).toBe(300);
     expect(tariffRate(rows, { ...q, category: 'GENERAL' })).toBe(100);
+  });
+
+  it('an insurer / scheme rate applies only to stays with that payer, like a company rate (A15)', () => {
+    const withPayer = [...rows, row({ bedCategory: 'PRIVATE', insurancePayerId: 'star', rate: 200 })];
+    expect(tariffRate(withPayer, { ...q, insurancePayerId: 'star' })).toBe(200);
+    expect(tariffRate(withPayer, { ...q, insurancePayerId: 'other' })).toBe(300);
+    expect(tariffRate(withPayer, q)).toBe(300);
   });
 
   it('honours the dates and the active flag; nothing applies: null (rate-list price)', () => {

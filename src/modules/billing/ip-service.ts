@@ -54,6 +54,9 @@ import {
   serviceDateOf,
   stayEnd,
 } from './ip-rules.js';
+import { insuranceSplit, needsEnhancement, schemeSplit, type SplitLine } from './insurance-rules.js';
+import { cancelDraftClaims, draftClaimLocked } from './insurance-service.js';
+import { insuranceTerms, liveClaims, type InsuranceTerms } from './insurance-terms.js';
 import type * as S from './ip-schemas.js';
 import { billTotals } from './rules.js';
 import {
@@ -185,7 +188,10 @@ export async function updateCorporate(id: string, input: In<typeof S.UpdateCorpo
   });
 }
 
-type TariffRowDb = Prisma.BillingTariffGetPayload<{ include: { corporate: true } }>;
+const tariffInclude = { corporate: true, insurancePayer: true } as const;
+type TariffRowDb = Prisma.BillingTariffGetPayload<{ include: typeof tariffInclude }>;
+const briefOf = (r: { id: string; code: string; name: string } | null) =>
+  r ? { id: r.id, code: r.code, name: r.name } : null;
 async function toTariffs(rows: readonly TariffRowDb[]) {
   const services = await servicesForBilling(rows.map((r) => r.serviceId));
   return rows.map((r) => {
@@ -194,7 +200,8 @@ async function toTariffs(rows: readonly TariffRowDb[]) {
       id: r.id,
       service: { id: r.serviceId, code: s?.code ?? '-', name: s?.name ?? '-' },
       bedCategory: r.bedCategory,
-      corporate: r.corporate ? { id: r.corporate.id, code: r.corporate.code, name: r.corporate.name } : null,
+      corporate: briefOf(r.corporate),
+      insurancePayer: briefOf(r.insurancePayer),
       rate: n(r.rate),
       effectiveFrom: dbDateToString(r.effectiveFrom),
       effectiveTo: r.effectiveTo ? dbDateToString(r.effectiveTo) : null,
@@ -208,13 +215,26 @@ export async function listTariffs(q: In<typeof S.TariffListQuery>) {
     where: {
       serviceId: q.serviceId,
       corporateId: q.corporateId,
+      insurancePayerId: q.insurancePayerId,
       ...(q.includeInactive ? {} : { isActive: true }),
     },
-    include: { corporate: true },
+    include: tariffInclude,
     orderBy: [{ serviceId: 'asc' }, { effectiveFrom: 'desc' }],
     take: 1000,
   });
   return { items: await toTariffs(rows) };
+}
+
+/** An active insurer / scheme for a tariff or package (A15); TPAs only administer, they have no rates. */
+async function requireInsurancePayer(id: string | null, path: string) {
+  if (!id) return null;
+  const p = await prisma.billingInsurancePayer.findUnique({ where: { id } });
+  if (!p || !p.isActive || p.type === 'TPA') {
+    throw unprocessable('PAYER_NOT_FOUND', 'Insurer or scheme not found or inactive.', [
+      { path, message: 'Not found' },
+    ]);
+  }
+  return p;
 }
 
 async function requireCorporate(id: string | null, path: string) {
@@ -236,17 +256,19 @@ export async function createTariff(input: In<typeof S.CreateTariff>, meta: Meta)
     ]);
   }
   await requireCorporate(input.corporateId, 'body.corporateId');
+  await requireInsurancePayer(input.insurancePayerId, 'body.insurancePayerId');
   return prisma.$transaction(async (tx) => {
     const row = await tx.billingTariff.create({
       data: {
         serviceId: input.serviceId,
         bedCategory: input.bedCategory,
         corporateId: input.corporateId,
+        insurancePayerId: input.insurancePayerId,
         rate: BigInt(input.rate),
         effectiveFrom: stringToDbDate(input.effectiveFrom),
         effectiveTo: input.effectiveTo ? stringToDbDate(input.effectiveTo) : null,
       },
-      include: { corporate: true },
+      include: tariffInclude,
     });
     const [after] = await toTariffs([row]);
     await audit(tx, { ...meta, action: 'create', entity: 'billing_tariff', entityId: row.id, after });
@@ -256,7 +278,7 @@ export async function createTariff(input: In<typeof S.CreateTariff>, meta: Meta)
 
 export async function updateTariff(id: string, input: In<typeof S.UpdateTariff>, meta: Meta) {
   return prisma.$transaction(async (tx) => {
-    const before = await tx.billingTariff.findUnique({ where: { id }, include: { corporate: true } });
+    const before = await tx.billingTariff.findUnique({ where: { id }, include: tariffInclude });
     if (!before) throw notFound('TARIFF_NOT_FOUND', 'Tariff not found.');
     const effectiveTo =
       input.effectiveTo === undefined
@@ -276,7 +298,7 @@ export async function updateTariff(id: string, input: In<typeof S.UpdateTariff>,
         effectiveTo,
         isActive: input.isActive,
       },
-      include: { corporate: true },
+      include: tariffInclude,
     });
     const [b, after] = await toTariffs([before, row]);
     await audit(tx, { ...meta, action: 'update', entity: 'billing_tariff', entityId: id, before: b, after });
@@ -285,13 +307,15 @@ export async function updateTariff(id: string, input: In<typeof S.UpdateTariff>,
 }
 
 type PackageRow = Prisma.BillingPackageGetPayload<object>;
-const toPackage = (p: PackageRow) => ({
+type PackageWithPayer = Prisma.BillingPackageGetPayload<{ include: { insurancePayer: true } }>;
+const toPackage = (p: PackageWithPayer) => ({
   id: p.id,
   code: p.code,
   name: p.name,
   amount: n(p.amount),
   stayDays: p.stayDays,
   bedCategory: p.bedCategory,
+  insurancePayer: briefOf(p.insurancePayer),
   inclusions: rulesOf(p.inclusions),
   exclusions: rulesOf(p.exclusions).map(({ kind, ref }) => ({ kind, ref })),
   isActive: p.isActive,
@@ -302,9 +326,13 @@ const termsOf = (p: PackageRow): PackageTerms => ({
   exclusions: rulesOf(p.exclusions),
 });
 
-export async function listPackages(q: In<typeof S.MasterListQuery>) {
+export async function listPackages(q: In<typeof S.PackageListQuery>) {
   const rows = await prisma.billingPackage.findMany({
-    where: q.includeInactive ? {} : { isActive: true },
+    where: {
+      ...(q.includeInactive ? {} : { isActive: true }),
+      ...(q.insurancePayerId ? { insurancePayerId: q.insurancePayerId } : {}),
+    },
+    include: { insurancePayer: true },
     orderBy: { name: 'asc' },
   });
   return { items: rows.map(toPackage) };
@@ -313,6 +341,7 @@ export async function listPackages(q: In<typeof S.MasterListQuery>) {
 export async function createPackage(input: In<typeof S.CreatePackage>, meta: Meta) {
   await checkRules(input.inclusions, 'inclusions');
   await checkRules(input.exclusions, 'exclusions');
+  await requireInsurancePayer(input.insurancePayerId, 'body.insurancePayerId');
   return prisma.$transaction(async (tx) => {
     uniqueCode(!!(await tx.billingPackage.findUnique({ where: { code: input.code } })), input.code);
     const row = await tx.billingPackage.create({
@@ -322,6 +351,7 @@ export async function createPackage(input: In<typeof S.CreatePackage>, meta: Met
         inclusions: input.inclusions,
         exclusions: input.exclusions,
       },
+      include: { insurancePayer: true },
     });
     const after = toPackage(row);
     await audit(tx, { ...meta, action: 'create', entity: 'billing_package', entityId: row.id, after });
@@ -333,7 +363,7 @@ export async function updatePackage(id: string, input: In<typeof S.UpdatePackage
   if (input.inclusions) await checkRules(input.inclusions, 'inclusions');
   if (input.exclusions) await checkRules(input.exclusions, 'exclusions');
   return prisma.$transaction(async (tx) => {
-    const before = await tx.billingPackage.findUnique({ where: { id } });
+    const before = await tx.billingPackage.findUnique({ where: { id }, include: { insurancePayer: true } });
     if (!before) throw notFound('PACKAGE_NOT_FOUND', 'Package not found.');
     const row = await tx.billingPackage.update({
       where: { id },
@@ -343,6 +373,7 @@ export async function updatePackage(id: string, input: In<typeof S.UpdatePackage
         inclusions: input.inclusions,
         exclusions: input.exclusions,
       },
+      include: { insurancePayer: true },
     });
     const after = toPackage(row);
     await audit(tx, {
@@ -413,6 +444,7 @@ async function tariffRows(serviceIds: readonly string[]): Promise<TariffRow[]> {
     serviceId: r.serviceId,
     bedCategory: r.bedCategory,
     corporateId: r.corporateId,
+    insurancePayerId: r.insurancePayerId,
     rate: n(r.rate),
     effectiveFrom: dbDateToString(r.effectiveFrom),
     effectiveTo: r.effectiveTo ? dbDateToString(r.effectiveTo) : null,
@@ -458,10 +490,11 @@ export async function catchUpDailyCharges(
     list.filter((s) => !done.has(dailyRef(account.admissionId, d.date, s))).map((s) => ({ day: d, s })),
   );
   if (!missing.length) return 0;
-  const [tariffs, threshold, gstBp] = await Promise.all([
+  const [tariffs, threshold, gstBp, policy] = await Promise.all([
     tariffRows(list.map((s) => s.id)),
     getAppSetting('billing.ip.roomRentGstThresholdPaise'),
     getAppSetting('billing.ip.roomRentGstBp'),
+    prisma.billingInsurancePolicy.findUnique({ where: { accountId: account.id }, select: { payerId: true } }),
   ]);
   let added = 0;
   await prisma.$transaction(async (tx) => {
@@ -471,6 +504,7 @@ export async function catchUpDailyCharges(
           serviceId: s.id,
           category: day.category,
           corporateId: account.corporateId,
+          insurancePayerId: policy?.payerId ?? null,
           date: day.date,
         }) ?? s.rate;
       const isBed = s.id === services.bed!.id;
@@ -589,6 +623,96 @@ const netOf = (lines: readonly ChargeLine[]) =>
       .map((l) => ({ qty: l.extraQty, rate: l.rate, gstRateBp: l.gstRateBp })),
   );
 
+/** The bed category of every charged day of the stay (YYYY-MM-DD → category), for the room rent cap. */
+async function dayCategories(account: AccountRow, now = new Date()) {
+  const stay = await bedTimeline(account.admissionId);
+  const days = chargeDays(
+    { admittedAt: stay.admittedAt, dischargedAt: stayEnd(stay, now), segments: stay.segments },
+    now,
+    await getAppSetting('billing.ip.chargeDischargeDay'),
+  );
+  return new Map(days.map((d) => [d.date, String(d.category)]));
+}
+
+type InsuranceShare = {
+  terms: InsuranceTerms;
+  /** the policy split of the bill (null for a package scheme) */
+  split: ReturnType<typeof insuranceSplit> | null;
+  /** package scheme: what the package pays (PACKAGE charges); 0 when no package is set */
+  packageAmount: number;
+  /** what the insurer / scheme pays (0 for reimbursement: the patient claims it later) */
+  payer: number;
+  /** scheme: what the hospital carries above the package (the patient is never charged, spec BR-14) */
+  absorbed: number;
+  /** BR-13: the bill has reached the alert share of the approved amount */
+  enhancementDue: boolean;
+};
+
+/**
+ * The insurer's / scheme's share of these lines (A15, insurance-rules.ts). Line amounts include their GST; the
+ * bill's round-off stays with the patient. Cashless: capped by the approved amount once there is one.
+ */
+async function insuranceShareOf(
+  account: AccountRow,
+  lines: readonly ChargeLine[],
+  terms: InsuranceTerms | null,
+): Promise<InsuranceShare | null> {
+  if (!terms) return null;
+  const billed = lines.filter((l) => l.extraQty > 0);
+  const totals = billTotals(billed.map((l) => ({ qty: l.extraQty, rate: l.rate, gstRateBp: l.gstRateBp })));
+  const [days, services, facts] = await Promise.all([
+    dayCategories(account),
+    dailyServices(),
+    factsOf(billed.map((l) => l.row)),
+  ]);
+  const excluded = patientPays(facts, terms.exclusions);
+  const split: SplitLine[] = billed.map((l, i) => ({
+    amount: totals.lines[i]!.amount,
+    sourceModule: l.sourceModule,
+    kind: l.sourceModule === DAILY_SOURCE && l.serviceId === services.bed?.id ? 'ROOM' : 'OTHER',
+    category: days.get(l.serviceDate) ?? null,
+    excluded: excluded.has(l.chargeId),
+  }));
+  const enhancementDue =
+    terms.approved !== null && needsEnhancement(totals.net, terms.approved, terms.alertBp);
+  if (terms.packageScheme) {
+    const packageAmount = split
+      .filter((l) => l.sourceModule === PACKAGE_SOURCE)
+      .reduce((a, l) => a + l.amount, 0);
+    const pays = terms.approved === null ? packageAmount : Math.min(packageAmount, terms.approved);
+    const s = schemeSplit(totals.net, pays);
+    return { terms, split: null, packageAmount, payer: s.payer, absorbed: s.absorbed, enhancementDue };
+  }
+  const s = insuranceSplit(split, terms.policy, terms.rules, terms.approved);
+  return {
+    terms,
+    split: s,
+    packageAmount: 0,
+    payer: terms.cashless ? Math.min(s.payer, totals.net) : 0,
+    absorbed: 0,
+    enhancementDue,
+  };
+}
+
+/** What still stops an insured bill from being finalised, or null (the checklist and finalise both use it). */
+function insuranceBlock(share: InsuranceShare | null): { code: string; detail: string } | null {
+  if (!share) return null;
+  const { terms } = share;
+  if (terms.packageScheme && share.packageAmount === 0) {
+    return {
+      code: 'SCHEME_PACKAGE_REQUIRED',
+      detail: `${terms.payer.name} pays by package: set the package first.`,
+    };
+  }
+  if ((terms.cashless || terms.packageScheme) && terms.approved === null) {
+    return {
+      code: 'PREAUTH_NOT_APPROVED',
+      detail: `${terms.payer.name} has not approved the stay yet (pre-authorisation).`,
+    };
+  }
+  return null;
+}
+
 /** The account's deposits with what is left of each (adjusted to bills, refunds asked or paid), oldest first. */
 async function depositsOf(db: Tx, accountId: string) {
   const rows = await db.billingPayment.findMany({
@@ -611,7 +735,7 @@ async function depositsOf(db: Tx, accountId: string) {
 }
 
 async function accountView(account: AccountRow) {
-  const [adm, rows, terms, deposits, refunds, invoices, patients] = await Promise.all([
+  const [adm, rows, terms, deposits, refunds, invoices, patients, insurance] = await Promise.all([
     admissionForEmr(account.admissionId),
     stayCharges(prisma, account.admissionId),
     termsFor(account),
@@ -623,11 +747,14 @@ async function accountView(account: AccountRow) {
       select: { id: true },
     }),
     patientBriefs([account.patientId]),
+    insuranceTerms(account.id),
   ]);
   const lines = await chargeLines(rows, terms);
   const total = netOf(lines);
   const company = netOf(lines.filter((l) => l.payer === 'COMPANY')).net;
-  const patientShare = total.net - company;
+  const ins = await insuranceShareOf(account, lines, insurance);
+  const insuranceShare = ins ? Math.min(ins.payer + ins.absorbed, total.net - company) : 0;
+  const patientShare = total.net - company - insuranceShare;
   const left = depositsLeft(deposits.left);
   const bills = await Promise.all(invoices.map((i) => getInvoice(i.id)));
   // after the final bill: what is still due on the patient bill, less deposits not yet used
@@ -659,6 +786,16 @@ async function accountView(account: AccountRow) {
       },
       patient: p ? { id: p.id, uhid: p.uhid, fullName: p.fullName } : null,
       corporate: corporate ? { id: corporate.id, code: corporate.code, name: corporate.name } : null,
+      insurance: ins
+        ? {
+            payer: ins.terms.payer,
+            policyNo: ins.terms.policyNo,
+            cashless: ins.terms.cashless,
+            preauth: ins.terms.preauth,
+            approved: ins.terms.approved,
+            enhancementDue: ins.enhancementDue,
+          }
+        : null,
       package: pkg
         ? { id: pkg.id, code: pkg.code, name: pkg.name, amount: n(pkg.amount), stayDays: pkg.stayDays }
         : null,
@@ -668,6 +805,8 @@ async function accountView(account: AccountRow) {
         gst: total.gst,
         billable: total.net,
         companyShare: company,
+        insuranceShare,
+        hospitalAbsorbs: ins ? Math.min(ins.absorbed, insuranceShare) : 0,
         patientShare,
         deposits: deposits.left.reduce((a, d) => a + d.amount, 0),
         depositsLeft: left,
@@ -861,6 +1000,14 @@ export async function setPackage(id: string, input: In<typeof S.SetPackage>, met
     const account = await lockAccount(tx, id);
     if (account.status !== 'OPEN') throw notOpen(account.status);
     if (account.packageId === (pkg?.id ?? null)) return;
+    if (pkg?.insurancePayerId) {
+      const policy = await tx.billingInsurancePolicy.findUnique({ where: { accountId: id } });
+      if (policy?.payerId !== pkg.insurancePayerId) {
+        throw unprocessable('PACKAGE_PAYER_MISMATCH', 'This package is for another insurer or scheme.', [
+          { path: 'body.packageId', message: 'Another payer' },
+        ]);
+      }
+    }
     await dropDrafts(tx, account, 'Package changed: make the bill again', meta);
     if (account.packageChargeRef) {
       const { count } = await tx.billingCharge.updateMany({
@@ -909,6 +1056,12 @@ export async function setPayer(id: string, input: In<typeof S.SetPayer>, meta: M
     const account = await lockAccount(tx, id);
     if (account.status !== 'OPEN') throw notOpen(account.status);
     if (account.corporateId === input.corporateId) return;
+    if (await tx.billingInsurancePolicy.findUnique({ where: { accountId: id }, select: { id: true } })) {
+      throw conflict(
+        'PAYER_CONFLICT',
+        'This stay is billed to insurance: remove the policy before adding a company.',
+      );
+    }
     await dropDrafts(tx, account, 'Payer changed: make the bill again', meta);
     await tx.billingIpAccount.update({ where: { id }, data: { corporateId: input.corporateId } });
     await audit(tx, {
@@ -937,11 +1090,16 @@ export async function addDeskCharge(id: string, input: In<typeof S.AddIpCharge>,
   const account = await loadAccount(id);
   const stay = await bedTimeline(account.admissionId);
   const current = stay.segments[stay.segments.length - 1]?.category ?? null;
+  const policy = await prisma.billingInsurancePolicy.findUnique({
+    where: { accountId: account.id },
+    select: { payerId: true },
+  });
   const rate =
     tariffRate(await tariffRows([service.id]), {
       serviceId: service.id,
       category: current,
       corporateId: account.corporateId,
+      insurancePayerId: policy?.payerId ?? null,
       date: dateIST(),
     }) ?? service.rate;
   await prisma.$transaction(async (tx) => {
@@ -1019,7 +1177,7 @@ export async function cancelDeskCharge(
 type CheckItem = { code: In<typeof S.ChecklistItem>['code']; ok: boolean; detail: string };
 
 async function checklistOf(account: AccountRow) {
-  const [adm, pharmacy, services, open, drafts] = await Promise.all([
+  const [adm, pharmacy, services, open, drafts, insurance, rows, terms] = await Promise.all([
     admissionForEmr(account.admissionId),
     pharmacyPendingForAdmission(account.admissionId),
     dailyServices(),
@@ -1028,7 +1186,12 @@ async function checklistOf(account: AccountRow) {
       where: { admissionId: account.admissionId, status: 'DRAFT' },
       include: { discountRequests: { where: { status: 'PENDING' } } },
     }),
+    insuranceTerms(account.id),
+    stayCharges(prisma, account.admissionId),
+    termsFor(account),
   ]);
+  const ins = insurance ? await insuranceShareOf(account, await chargeLines(rows, terms), insurance) : null;
+  const insBlock = insuranceBlock(ins);
   const advised = adm.status === 'DISCHARGE_ADVISED' || adm.status === 'DISCHARGED';
   const items: CheckItem[] = [
     {
@@ -1064,8 +1227,52 @@ async function checklistOf(account: AccountRow) {
         ? 'A discount is waiting for approval.'
         : 'No discount waiting.',
     },
+    {
+      code: 'INSURANCE_APPROVAL',
+      ok: !insBlock,
+      detail:
+        insBlock?.detail ??
+        (!ins
+          ? 'No insurance on this stay.'
+          : !ins.terms.cashless && !ins.terms.packageScheme
+            ? 'Reimbursement policy: the patient pays and claims from the insurer.'
+            : `${ins.terms.payer.name} approved the stay.`),
+    },
   ];
   return { ready: items.every((i) => i.ok), items };
+}
+
+/**
+ * Who pays what on the running bill of an insured stay (A15, spec "room rent cap" / BR-13): the policy split, the
+ * scheme package, and whether to ask the payer for more. 409 NO_POLICY without a policy.
+ */
+export async function insuranceSplitView(id: string, meta: Meta) {
+  const account = await loadAccount(id);
+  await catchUpDailyCharges(account, meta);
+  const [insurance, rows, terms] = await Promise.all([
+    insuranceTerms(account.id),
+    stayCharges(prisma, account.admissionId),
+    termsFor(account),
+  ]);
+  if (!insurance) throw conflict('NO_POLICY', 'This stay has no insurance policy.');
+  const lines = await chargeLines(rows, terms);
+  const total = netOf(lines);
+  const ins = (await insuranceShareOf(account, lines, insurance))!;
+  const insuranceShare = Math.min(ins.payer + ins.absorbed, total.net);
+  return {
+    accountId: account.id,
+    payer: insurance.payer,
+    cashless: insurance.cashless,
+    packageScheme: insurance.packageScheme,
+    billable: total.net,
+    split: ins.split,
+    packageAmount: ins.packageAmount,
+    insuranceShare,
+    hospitalAbsorbs: Math.min(ins.absorbed, insuranceShare),
+    patientShare: total.net - insuranceShare,
+    approved: insurance.approved,
+    enhancementDue: ins.enhancementDue,
+  };
 }
 
 export async function dischargeChecklist(id: string, meta: Meta) {
@@ -1213,9 +1420,9 @@ async function settle(tx: Tx, account: AccountRow, meta: Meta) {
 async function patientDue(tx: Tx, admissionId: string) {
   const rows = await tx.billingInvoice.findMany({
     where: { admissionId, kind: 'IP', status: 'FINAL' },
-    select: { net: true, paid: true },
+    select: { net: true, paid: true, payerShare: true },
   });
-  return rows.reduce((a, r) => a + n(r.net) - n(r.paid), 0);
+  return rows.reduce((a, r) => a + n(r.net) - n(r.paid) - n(r.payerShare), 0);
 }
 
 /**
@@ -1233,6 +1440,17 @@ export async function finalise(
   const first = await loadAccount(id);
   if (first.status !== 'OPEN') throw notOpen(first.status);
   await catchUpDailyCharges(first, meta);
+  const [insurance, stay, firstTerms] = await Promise.all([
+    insuranceTerms(first.id),
+    stayCharges(prisma, first.admissionId),
+    termsFor(first),
+  ]);
+  const ins = insurance
+    ? await insuranceShareOf(first, await chargeLines(stay, firstTerms), insurance)
+    : null;
+  const block = insuranceBlock(ins);
+  if (block?.code === 'PREAUTH_NOT_APPROVED') throw conflict(block.code, block.detail);
+  if (block) throw unprocessable(block.code, block.detail);
   const check = await checklistOf(first);
   if (!check.ready) {
     const open = check.items.filter((i) => !i.ok);
@@ -1274,8 +1492,27 @@ export async function finalise(
     for (const inv of locked) await finalizeLocked(tx, inv, meta);
     const patientBill = locked.find((i) => i.kind === 'IP');
     let adjusted = 0;
+    if (patientBill && ins && ins.payer + ins.absorbed > 0) {
+      // the insurer / scheme share of the patient bill (never more than the bill after any discount)
+      const share = Math.min(n(patientBill.net), ins.payer + ins.absorbed);
+      const expected = Math.min(ins.payer, share);
+      await tx.billingInvoice.update({ where: { id: patientBill.id }, data: { payerShare: BigInt(share) } });
+      patientBill.payerShare = BigInt(share);
+      await draftClaimLocked(
+        tx,
+        {
+          accountId: account.id,
+          invoiceId: patientBill.id,
+          payerId: ins.terms.payer.id,
+          expected,
+          absorbed: share - expected,
+          payerRef: ins.terms.preauth?.id ?? null,
+        },
+        meta,
+      );
+    }
     if (patientBill) {
-      const due = n(patientBill.net) - n(patientBill.paid);
+      const due = n(patientBill.net) - n(patientBill.paid) - n(patientBill.payerShare);
       const { left } = await depositsOf(tx, account.id);
       for (const a of allocateDeposits(left, due)) {
         await tx.billingDepositAdjustment.create({
@@ -1382,6 +1619,14 @@ export async function reopen(id: string, input: In<typeof S.Reopen>, meta: Meta)
   await prisma.$transaction(async (tx) => {
     const account = await lockAccount(tx, id);
     if (account.status === 'OPEN') throw conflict('ACCOUNT_OPEN', 'The account is already open.');
+    const sent = await liveClaims(tx, account.id);
+    if (sent.length) {
+      throw conflict(
+        'CLAIM_SUBMITTED',
+        `Claim ${sent.map((c) => c.claimNo).join(', ')} is already with the payer: settle, reject or write it off first.`,
+      );
+    }
+    await cancelDraftClaims(tx, account.id, `Inpatient account reopened: ${input.reason}`, meta);
     const finals = await tx.billingInvoice.findMany({
       where: { admissionId: account.admissionId, status: 'FINAL' },
       select: { id: true },

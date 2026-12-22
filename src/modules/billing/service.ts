@@ -255,7 +255,9 @@ const totalsOf = (i: InvoicePlain) => ({
   paid: n(i.paid),
   refunded: n(i.refunded),
   credited: n(i.credited),
-  due: n(i.net) - n(i.paid),
+  payerShare: n(i.payerShare),
+  // an insured inpatient bill: the insurer / scheme pays its share by claim, the patient only the rest (A15)
+  due: n(i.net) - n(i.paid) - n(i.payerShare),
 });
 
 type Briefs = {
@@ -1546,7 +1548,7 @@ export async function collectPayment(input: In<typeof S.CollectPayment>, meta: M
         inv.status === 'DRAFT' ? 'Finalize the bill before taking payment.' : 'This bill is cancelled.',
       );
     }
-    const due = n(inv.net) - n(inv.paid);
+    const due = n(inv.net) - n(inv.paid) - n(inv.payerShare);
     if (input.amount > due) {
       throw unprocessable('PAYMENT_EXCEEDS_DUE', `Only ${due} paise is due on this bill.`, [
         { path: 'body.amount', message: 'More than due' },

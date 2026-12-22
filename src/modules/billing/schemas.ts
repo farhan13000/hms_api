@@ -177,7 +177,10 @@ const Totals = z.object({
   paid: Paise,
   refunded: Paise,
   credited: Paise.openapi({ description: 'Return credit notes (pharmacy returns)' }),
-  due: Paise.openapi({ description: 'net minus paid' }),
+  payerShare: Paise.openapi({
+    description: 'Insured inpatient bill: the part the insurer / scheme pays by claim (0 otherwise)',
+  }),
+  due: Paise.openapi({ description: 'What the patient still owes: net minus paid minus payerShare' }),
 });
 export const DiscountRequest = registry.register(
   'BillingDiscountRequest',
