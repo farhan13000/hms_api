@@ -526,3 +526,39 @@ return.request / store.manage / register.view`; NURSE gets ip.view, indent.recei
 package.manage / corporate.manage`. CASHIER: ip.view, ip.deposit. BILLING_EXECUTIVE: ip.view, ip.deposit,
   ip.finalise, package.manage. ACCOUNTS: ip.view, ip.finalise, ip.reopen, credit.approve, tariff / package /
   corporate manage. MANAGEMENT: ip.view, credit.approve. INSURANCE_DESK: ip.view.
+
+## A15 · M08 insurance, TPA and schemes (22-12-2026)
+
+- **One payer per stay**: a stay is billed to a company (A14) or to an insurance policy (`billing_insurance_policies`,
+  one per account), never both: 409 PAYER_CONFLICT either way. A TPA is recorded on the policy beside the insurer;
+  it administers, so it has no rates and is not the claim's payer.
+- **The split is worked out, not stored, until the final bill** (`insurance-rules.ts`, unit-tested). Line amounts
+  include their GST; the bill's rupee round-off stays with the patient. Order: exclusions → room above the cap (per
+  day, bed line of each day) → proportionate cut of the associated charges (ratio cap / highest capped room rate of
+  the stay, basis points rounded down) → co-pay → the lower of sum insured and the approved amount. ICU / HDU / NICU
+  days are not capped, and charges on those days are not cut. "Associated" sources and exempt categories are settings.
+  To confirm with the insurance desk (open question).
+- **Final bill**: the IP bill gets `payer_share` = min(net after discount, payer + scheme absorption). Patient due
+  everywhere is net - paid - payer share (bill totals, payment check, deposit set-off, clearance, PDF). Cashless and
+  scheme stays need an approval (409 PREAUTH_NOT_APPROVED, checklist INSURANCE_APPROVAL); reimbursement policies
+  bill the patient in full and make no claim. The DRAFT claim is made in the same transaction (expected = payer part,
+  absorbed = what the hospital carries).
+- **Schemes** (PMJAY, STATE_SCHEME): payer = the PACKAGE charge (capped by approval), patient 0, the hospital carries
+  the rest; no package → 422 SCHEME_PACKAGE_REQUIRED; a shortfall is never moved to the patient. CGHS / ECHS follow the
+  policy split (their rate lists go in as payer tariffs).
+- **Payer rates**: a tariff row or package may name an insurer / scheme; a tariff matches like a company rate (same
+  priority); a payer package can only go on a stay with that payer.
+- **Claims**: CLM/… numbers (`CLAIM` series, not per-FY prefix); due by = final bill day + payer claim days.
+  Remittances (`billing_claim_settlements`, unique per UTR) add to `settled` (gross); TDS is kept beside it. Nothing
+  owed → SETTLED; the payer's final word with money left → SHORT_PAID. A short payment or rejection ends in appeal,
+  write-off (management) or recovery from the patient (the bill's payer share drops, so it shows due). The DB CHECK
+  keeps settled + written off + recovered ≤ expected. A submitted claim blocks reopening the account (409
+  CLAIM_SUBMITTED); a draft claim is cancelled with the bill.
+- **Remittances do not touch the invoice's `paid`** (that is the patient's money through the cash shift); insurer
+  money is reconciled on the claim. Bank import and accounting entries: later.
+- **Claim pack** is a manifest of links (final bill PDF, uploaded documents with signed links, missing kinds), not a
+  merged PDF. The discharge summary is an upload (kind DISCHARGE_SUMMARY) until the EMR makes one.
+- **Module boundary**: `insurance-service` never imports `ip-service`; `ip-service` calls `draftClaimLocked` /
+  `cancelDraftClaims` inside its own transactions and reads terms through `insurance-terms.ts`. The split view of the
+  running bill lives in `ip-service` (it needs the charge lines). The seed of schemes is its own file so the seed
+  script does not load the API schemas.
