@@ -562,3 +562,44 @@ package.manage / corporate.manage`. CASHIER: ip.view, ip.deposit. BILLING_EXECUT
   `cancelDraftClaims` inside its own transactions and reads terms through `insurance-terms.ts`. The split view of the
   running bill lives in `ip-service` (it needs the charge lines). The seed of schemes is its own file so the seed
   script does not load the API schemas.
+
+## A16 · M06 laboratory LIS core (22-12-2026)
+
+- **Order = lines + items**: a line per ordered test or panel is the billable unit (billing charge `LAB` / line id);
+  an item per test carries the workflow and times. The same test twice in one order (a panel and one of its tests)
+  is refused (422 LAB_TEST_DUPLICATE). A test or panel without a rate-list service is not charged (the master
+  should link one; not an error).
+- **When it is charged**: OPD / walk-in at order (the cashier bills it; collection waits for a settled bill unless
+  STAT and `lab.statSkipsPayment`); IPD at collection, at the ward's tariff (`ipServiceRate`: bed category,
+  company, insurer). Cancelling before collection cancels an unbilled charge; a billed one is 409 CHARGE_BILLED
+  (the bill is changed or refunded at billing first).
+- **IPD orders come from the EMR**: an inpatient EMR order of category LAB whose code (or comma-separated codes)
+  names active lab tests / panels makes the lab order in the same transaction; any unknown code → no lab order
+  (it stays a plain EMR order, as before A16). Stopping the EMR order cancels the tests not yet collected. A direct
+  IPD order endpoint is not offered.
+- **Sample numbers** use the lab's own daily counter (`lab_sample_counters`, upsert + row lock inside the caller's
+  transaction), not `lib/numbering` (that counts per financial year). Tubes: one per container + sample type, in
+  CLSI draw order; the tube's department is its first test's (worklists filter by each test's own department).
+  Aliquots are `<parent>-A<n>`. Labels are printed by the web app (Code 128 via JsBarcode); the API gives the data.
+- **Patient scan** at collection accepts the UHID or the admission's IP no., case-insensitive.
+- **Reference range**: condition match, then sex over ANY, then the narrowest age band, then the latest effective
+  date. No date of birth recorded → treated as an adult (30 years). Unit and interval are copied onto every result.
+- **Versions**: a new entry before verification is a rerun (new version, the old one SUPERSEDED); a verified result
+  is sent back first. Amendment needs the pathologist's password and a reason and makes a new AUTHORISED version.
+  A database trigger lets an authorised row change only to SUPERSEDED, and results are never deleted.
+- **E-sign** = the signed-in user's own password again (`confirmOwnPassword`, 422 SIGNATURE_INVALID; wrong attempts
+  count toward the login lockout).
+- **Reports**: one report number per order (`RPT/26-27/…`); each authorisation or amendment makes a new version
+  holding every current authorised result of the order. The PDF is stored (`lab-reports/<year>/…`) with its
+  sha256; GET returns the stored bytes. SMS "report ready" / "amended" is queued for outpatients; an amendment also
+  goes to the ordering doctor's user mobile.
+- **QC**: Westgard over the analyzer + test's last 10 runs (all levels), counted only after the latest lock's
+  failing run. A reject opens one lock per analyzer + test (partial unique index). It releases only after a
+  corrective action and then a passing run (pass or 1-2s warning). The lock blocks verify and authorise of results
+  entered with that analyzer (423 QC_LOCKED). Manual results without an analyzer are not QC-checked.
+- **Formula tests** (e.g. LDL) cannot be entered: they are worked out when every input in the same order has a plain
+  number (no "<" / ">"); a value outside the AMR is left for the technician.
+- **Privacy tier 3**: values are masked (`hidden`) for users who are not lab staff, the orderer or the ordering
+  doctor, and are left out of the cumulative view. The HIV consent / counselling flow is later.
+- **Demo catalog** (`pnpm db:seed:demo`, dev only): 15 tests, CBC and lipid panels, 2 analyzers, with demo
+  intervals the Lab Director must replace. Tests make their own masters through the API.

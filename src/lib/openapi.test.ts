@@ -348,4 +348,36 @@ describe('OpenAPI', () => {
     const wrong = expected.filter(([path, method, id]) => doc.paths[path]?.[method]?.operationId !== id);
     expect(wrong).toEqual([]);
   });
+
+  it('lists the A16 lab endpoints', async () => {
+    const doc = bodyOf<Doc>(await request(app).get('/api/v1/openapi.json'));
+    const expected: [string, string, string][] = [
+      ['/lab/tests', 'post', 'createLabTest'],
+      ['/lab/tests/{id}/ranges', 'post', 'addLabRange'],
+      ['/lab/panels', 'post', 'createLabPanel'],
+      ['/lab/analyzers', 'get', 'listLabAnalyzers'],
+      ['/lab/catalog', 'get', 'labCatalog'],
+      ['/lab/orders', 'post', 'createLabOrder'],
+      ['/lab/orders/{id}', 'get', 'getLabOrder'],
+      ['/lab/orders/{id}/lines/{lineId}/cancel', 'post', 'cancelLabOrderLine'],
+      ['/lab/orders/{id}/labels', 'post', 'makeLabLabels'],
+      ['/lab/samples/{id}/collect', 'post', 'collectLabSample'],
+      ['/lab/samples/receive', 'post', 'receiveLabSamples'],
+      ['/lab/samples/{id}/reject', 'post', 'rejectLabSample'],
+      ['/lab/samples/{id}/aliquots', 'post', 'aliquotLabSample'],
+      ['/lab/worklist', 'get', 'labWorklist'],
+      ['/lab/results', 'post', 'enterLabResults'],
+      ['/lab/results/verify', 'post', 'verifyLabResults'],
+      ['/lab/results/authorise', 'post', 'authoriseLabResults'],
+      ['/lab/results/{id}/amend', 'post', 'amendLabResult'],
+      ['/lab/critical-calls', 'post', 'logLabCriticalCall'],
+      ['/lab/critical', 'get', 'labCriticalPending'],
+      ['/lab/reports/{id}/pdf', 'get', 'labReportPdf'],
+      ['/lab/patients/{id}/cumulative', 'get', 'labCumulative'],
+      ['/lab/qc/runs', 'post', 'recordLabQcRun'],
+      ['/lab/qc/locks/{id}/action', 'post', 'labQcCorrectiveAction'],
+    ];
+    const wrong = expected.filter(([path, method, id]) => doc.paths[path]?.[method]?.operationId !== id);
+    expect(wrong).toEqual([]);
+  });
 });
