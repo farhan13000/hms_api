@@ -51,6 +51,7 @@ import {
   type PackageTerms,
   type Rule,
   type TariffRow,
+  serviceDateOf,
 } from './ip-rules.js';
 import type * as S from './ip-schemas.js';
 import { billTotals } from './rules.js';
@@ -561,6 +562,8 @@ async function chargeLines(rows: readonly ChargeRow[], terms: Terms) {
       row: r,
       chargeId: r.id,
       group: r.sourceModule,
+      sourceModule: r.sourceModule,
+      serviceDate: serviceDateOf(r),
       description: r.description,
       serviceId: r.serviceId,
       qty: f.qty,

@@ -113,6 +113,20 @@ export type ChargeFacts = {
 export const DAILY_SOURCE = 'IPD_DAILY';
 export const PACKAGE_SOURCE = 'PACKAGE';
 
+/**
+ * The day a charge belongs to (YYYY-MM-DD, IST), for the running bill "by day".
+ * A daily bed / nursing charge belongs to its census day, which is in its source reference
+ * (`admissionId:YYYY-MM-DD:serviceCode`): the catch-up may post several past days at once. Any other charge belongs to
+ * the day it was posted.
+ */
+export function serviceDateOf(c: { sourceModule: string; sourceRef: string; createdAt: Date }): string {
+  if (c.sourceModule === DAILY_SOURCE) {
+    const day = c.sourceRef.split(':')[1];
+    if (day && /^\d{4}-\d{2}-\d{2}$/.test(day)) return day;
+  }
+  return dateIST(c.createdAt);
+}
+
 export function matches(rule: Rule, c: ChargeFacts): boolean {
   if (rule.kind === 'SERVICE') return c.serviceId === rule.ref;
   if (rule.kind === 'CATEGORY') return c.categoryId === rule.ref;

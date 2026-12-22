@@ -10,6 +10,7 @@ import {
   patientPays,
   refundFromDeposits,
   roomRentGstBp,
+  serviceDateOf,
   tariffRate,
   withinCredit,
   type ChargeFacts,
@@ -304,5 +305,28 @@ describe('credit limit', () => {
     expect(withinCredit(0, 9_999_999, 1)).toBe(true);
     expect(withinCredit(100_000, 60_000, 40_000)).toBe(true);
     expect(withinCredit(100_000, 60_000, 40_001)).toBe(false);
+  });
+});
+
+describe('serviceDateOf', () => {
+  const late = istInstant('2027-01-05', 630); // posted by a catch-up at 10:30 IST on 5 Jan
+  it('a daily charge belongs to its census day, not to the day it was posted', () => {
+    expect(
+      serviceDateOf({ sourceModule: DAILY_SOURCE, sourceRef: 'adm-1:2027-01-02:IP-BED', createdAt: late }),
+    ).toBe('2027-01-02');
+  });
+  it('any other charge belongs to the IST day it was posted', () => {
+    expect(serviceDateOf({ sourceModule: 'PHARMACY_IP', sourceRef: 'pick-1', createdAt: late })).toBe(
+      '2027-01-05',
+    );
+    // 23:30 IST on 4 Jan is 18:00 UTC on 4 Jan; 00:30 IST on 5 Jan is still 4 Jan in UTC
+    expect(
+      serviceDateOf({ sourceModule: 'IP_MANUAL', sourceRef: 'x', createdAt: istInstant('2027-01-05', 30) }),
+    ).toBe('2027-01-05');
+  });
+  it('a daily reference without a date falls back to the posting day', () => {
+    expect(serviceDateOf({ sourceModule: DAILY_SOURCE, sourceRef: 'odd', createdAt: late })).toBe(
+      '2027-01-05',
+    );
   });
 });

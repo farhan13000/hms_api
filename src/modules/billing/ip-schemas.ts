@@ -282,6 +282,14 @@ export const IpChargeLine = registry.register(
   z.object({
     chargeId: Uuid,
     group: Group,
+    sourceModule: z.string().openapi({
+      description:
+        'The module that posted the charge (IPD_DAILY, IPD_VISIT, PHARMACY_IP, PACKAGE, IP_MANUAL, …)',
+    }),
+    serviceDate: IsoDate.openapi({
+      description:
+        'The day the charge belongs to (IST): the census day for bed / nursing days, else the day it was posted',
+    }),
     description: z.string(),
     serviceId: Uuid.nullable(),
     qty: z.number().int().openapi({ description: 'Units billed (after returns)' }),

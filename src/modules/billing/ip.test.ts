@@ -56,6 +56,8 @@ type Account = {
 type Line = {
   chargeId: string;
   group: string;
+  sourceModule: string;
+  serviceDate: string;
   qty: number;
   rate: number;
   gstRateBp: number;
@@ -155,6 +157,11 @@ describe('daily bed and nursing charges', () => {
     expect(daily).toHaveLength(6); // 3 days x (bed + nursing)
     expect(daily.filter((l) => l.rate === 120_000)).toHaveLength(3);
     expect(daily.filter((l) => l.rate === 50_000)).toHaveLength(3);
+    // posted together by one catch-up, yet each line keeps its census day (the running bill "by day")
+    expect([...new Set(daily.map((l) => l.serviceDate))].sort()).toEqual(
+      [3, 2, 1].map((n) => addDays(today(), -n)),
+    );
+    expect(daily.every((l) => l.sourceModule === 'IPD_DAILY')).toBe(true);
     expect(acc.summary.charges).toBe(3 * 120_000 + 3 * 50_000);
     // the daily run (scheduler) adds nothing more today
     const run = ok<{ charges: number }>(await post('/billing/ip-accounts/daily-charges/run', {}, exec));
