@@ -516,14 +516,9 @@ export const OrderListQuery = z.object({
 export const CancelLine = z.object({ reason: Reason });
 
 export const Collect = z.object({
-  patientScan: z
-    .string()
-    .trim()
-    .min(3)
-    .max(40)
-    .openapi({
-      description: 'Scanned wristband (IP no.) or UHID card: must be this patient (PATIENT_MISMATCH)',
-    }),
+  patientScan: z.string().trim().min(3).max(40).openapi({
+    description: 'Scanned wristband (IP no.) or UHID card: must be this patient (PATIENT_MISMATCH)',
+  }),
   collectedAt: DateTime.optional(),
   site: Optional(60),
 });
@@ -924,17 +919,6 @@ path('post', '/lab/orders/{id}/labels', 'makeLabLabels', 'Group the tests into t
   ok: [200, 'Order with its tubes', Order],
   errors: W,
 });
-path(
-  'get',
-  '/lab/orders/{id}/labels.pdf',
-  'labLabelsPdf',
-  'Tube labels (barcode) of the tubes not collected yet',
-  {
-    request: id,
-    ok: [200, 'PDF', 'pdf'],
-    errors: [401, 403, 404, 409],
-  },
-);
 path('post', '/lab/samples/{id}/collect', 'collectLabSample', 'Collected (patient scan must match)', {
   request: { ...id, ...body(Collect) },
   ok: [200, 'Order', Order],
