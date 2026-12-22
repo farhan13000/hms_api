@@ -130,7 +130,9 @@ export async function chargeStates(sourceModule: string, refs: readonly string[]
   if (!refs.length) return new Map<string, ChargeState>();
   const rows = await db.billingCharge.findMany({
     where: { sourceModule, sourceRef: { in: [...new Set(refs)] } },
-    include: { invoice: { select: { status: true, invoiceNo: true, net: true, paid: true, payerShare: true } } },
+    include: {
+      invoice: { select: { status: true, invoiceNo: true, net: true, paid: true, payerShare: true } },
+    },
   });
   return new Map<string, ChargeState>(
     rows.map((c) => [
