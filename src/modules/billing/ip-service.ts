@@ -52,6 +52,7 @@ import {
   type Rule,
   type TariffRow,
   serviceDateOf,
+  stayEnd,
 } from './ip-rules.js';
 import type * as S from './ip-schemas.js';
 import { billTotals } from './rules.js';
@@ -439,7 +440,7 @@ export async function catchUpDailyCharges(
   const stay = await bedTimeline(account.admissionId);
   if (stay.status === 'CANCELLED') return 0;
   const days = chargeDays(
-    { admittedAt: stay.admittedAt, dischargedAt: stay.dischargedAt, segments: stay.segments },
+    { admittedAt: stay.admittedAt, dischargedAt: stayEnd(stay, now), segments: stay.segments },
     now,
     await getAppSetting('billing.ip.chargeDischargeDay'),
   );

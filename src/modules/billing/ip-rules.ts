@@ -110,6 +110,17 @@ export type ChargeFacts = {
   rate: number;
 };
 
+/**
+ * When the stay ends for the daily charges. A discharged stay ends at its discharge. Once discharge is advised the
+ * stay is billed before the patient leaves (discharge waits for billing clearance), so it counts as ending now:
+ * today is charged by the discharge-day rule and a same-day stay gets its one day. If the patient stays on after
+ * all, today is a day of the stay anyway, and the unique charge source keeps it from being charged twice.
+ */
+export function stayEnd(stay: { status: string; dischargedAt: Date | null }, now: Date): Date | null {
+  if (stay.dischargedAt) return stay.dischargedAt;
+  return stay.status === 'DISCHARGE_ADVISED' ? now : null;
+}
+
 export const DAILY_SOURCE = 'IPD_DAILY';
 export const PACKAGE_SOURCE = 'PACKAGE';
 

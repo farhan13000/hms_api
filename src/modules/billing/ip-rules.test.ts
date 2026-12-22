@@ -11,6 +11,7 @@ import {
   refundFromDeposits,
   roomRentGstBp,
   serviceDateOf,
+  stayEnd,
   tariffRate,
   withinCredit,
   type ChargeFacts,
@@ -328,5 +329,33 @@ describe('serviceDateOf', () => {
     expect(serviceDateOf({ sourceModule: DAILY_SOURCE, sourceRef: 'odd', createdAt: late })).toBe(
       '2027-01-05',
     );
+  });
+});
+
+describe('stayEnd (billing before the patient leaves)', () => {
+  const now = at('2027-01-06', '11:00');
+  it('a discharged stay ends at its discharge; a running stay has no end', () => {
+    const out = at('2027-01-05', '18:00');
+    expect(stayEnd({ status: 'DISCHARGED', dischargedAt: out }, now)).toBe(out);
+    expect(stayEnd({ status: 'ADMITTED', dischargedAt: null }, now)).toBeNull();
+  });
+  it('once discharge is advised the stay ends now: a same-day stay is charged its one day', () => {
+    const end = stayEnd({ status: 'DISCHARGE_ADVISED', dischargedAt: null }, now);
+    expect(end).toBe(now);
+    const sameDay = {
+      admittedAt: at('2027-01-06', '08:00'),
+      dischargedAt: end,
+      segments: [{ category: 'GENERAL', fromAt: at('2027-01-06', '08:00'), toAt: null }],
+    };
+    expect(chargeDays(sameDay, now, false).map((d) => d.date)).toEqual(['2027-01-06']);
+    // a longer stay: the discharge day only with chargeDischargeDay, as for a real discharge
+    const longer = { ...sameDay, admittedAt: at('2027-01-04', '08:00') };
+    longer.segments = [{ category: 'GENERAL', fromAt: at('2027-01-04', '08:00'), toAt: null }];
+    expect(chargeDays(longer, now, false).map((d) => d.date)).toEqual(['2027-01-04', '2027-01-05']);
+    expect(chargeDays(longer, now, true).map((d) => d.date)).toEqual([
+      '2027-01-04',
+      '2027-01-05',
+      '2027-01-06',
+    ]);
   });
 });

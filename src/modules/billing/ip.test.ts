@@ -169,6 +169,17 @@ describe('daily bed and nursing charges', () => {
     expect((await lines(acc.id)).filter((l) => l.group === 'IPD_DAILY')).toHaveLength(6);
   });
 
+  it('a same-day stay is charged its day once discharge is advised (billed before the patient leaves)', async () => {
+    const { a } = await admitPatient(app, cast);
+    const before = await accountOf(a.id);
+    expect((await lines(before.id)).filter((l) => l.group === 'IPD_DAILY')).toHaveLength(0);
+    ok(await post(`/ipd/admissions/${a.id}/discharge-advice`, {}, cast.doctor));
+    const acc = await accountOf(a.id);
+    const daily = (await lines(acc.id)).filter((l) => l.group === 'IPD_DAILY');
+    expect(daily.map((l) => l.serviceDate)).toEqual([today(), today()]); // bed + nursing, once
+    expect((await lines((await accountOf(a.id)).id)).filter((l) => l.group === 'IPD_DAILY')).toHaveLength(2);
+  });
+
   it('a reversed day stays reversed; medicines cannot be reversed at the desk', async () => {
     const { a } = await admittedDaysAgo(1);
     const acc = await accountOf(a.id);
