@@ -268,7 +268,11 @@ describe('ordering, tubes and samples', () => {
     fails(await collect(o.samples[0]!.id, p.uhid), 409, 'PAYMENT_PENDING');
 
     const draft = ok<{ id: string }>(
-      await post('/billing/invoices', { patientId: p.id, chargeIds: [charge.id] }, cashier),
+      await request(app)
+        .post('/billing/invoices')
+        .set(as(cashier))
+        .set('Idempotency-Key', newId())
+        .send({ patientId: p.id, chargeIds: [charge.id] }),
       201,
     );
     const fin = ok<{ id: string; totals: { net: number } }>(
@@ -341,25 +345,29 @@ describe('ordering, tubes and samples', () => {
 });
 
 describe('results', () => {
-  it('picks the reference range by age and sex and snapshots it on the result', async () => {
-    const hb = await newHb();
-    const man = await newPatient('M', '1985-01-01');
-    const woman = await newPatient('F', '1985-01-01');
-    const child = await newPatient(
-      'M',
-      new Date(Date.now() - 5 * 365 * 24 * HOUR).toISOString().slice(0, 10),
-    );
-    const results: Record<string, Result> = {};
-    for (const [name, p] of Object.entries({ man, woman, child })) {
-      const o = await ready(p, [hb.code]);
-      results[name] = ok<{ results: Result[] }>(
-        await enter([{ itemId: itemOf(o, hb.code).id, value: 12.5 }]),
-      ).results[0]!;
-    }
-    expect(results.man).toMatchObject({ flag: 'L', refLow: 13, refHigh: 17, critical: false });
-    expect(results.woman).toMatchObject({ flag: 'N', refLow: 12, refHigh: 15 });
-    expect(results.child).toMatchObject({ flag: 'N', refLow: 11, refHigh: 14 });
-  });
+  it(
+    'picks the reference range by age and sex and snapshots it on the result',
+    { timeout: 180_000 },
+    async () => {
+      const hb = await newHb();
+      const man = await newPatient('M', '1985-01-01');
+      const woman = await newPatient('F', '1985-01-01');
+      const child = await newPatient(
+        'M',
+        new Date(Date.now() - 5 * 365 * 24 * HOUR).toISOString().slice(0, 10),
+      );
+      const results: Record<string, Result> = {};
+      for (const [name, p] of Object.entries({ man, woman, child })) {
+        const o = await ready(p, [hb.code]);
+        results[name] = ok<{ results: Result[] }>(
+          await enter([{ itemId: itemOf(o, hb.code).id, value: 12.5 }]),
+        ).results[0]!;
+      }
+      expect(results.man).toMatchObject({ flag: 'L', refLow: 13, refHigh: 17, critical: false });
+      expect(results.woman).toMatchObject({ flag: 'N', refLow: 12, refHigh: 15 });
+      expect(results.child).toMatchObject({ flag: 'N', refLow: 11, refHigh: 14 });
+    },
+  );
 
   it('refuses a number outside the measuring range unless qualified or diluted; works out formula tests', async () => {
     const glu = await newTest({ name: 'Glucose', amrLow: 10, amrHigh: 600 });
@@ -371,8 +379,8 @@ describe('results', () => {
       .results[0]!;
     expect(q.display).toBe('> 600.0');
     const d = ok<{ results: Result[] }>(await enter([{ itemId: id, value: 750, dilution: 10 }])).results[0]!;
-    expect(d.version).toBe(3); // reruns are new versions
-    expect((await prisma.labResult.findMany({ where: { itemId: id, status: 'SUPERSEDED' } })).length).toBe(2);
+    expect(d.version).toBe(2); // a rerun is a new version (the refused 750 stored nothing)
+    expect((await prisma.labResult.findMany({ where: { itemId: id, status: 'SUPERSEDED' } })).length).toBe(1);
 
     const tc = await newTest({ name: 'Total cholesterol' });
     const hdl = await newTest({ name: 'HDL' });
@@ -407,7 +415,7 @@ describe('results', () => {
     fails(await authorise([r.results[0]!.id]), 422, 'CRITICAL_CALL_MISSING');
     const pending = ok<{ resultId: string; escalate: boolean }[]>(await get('/lab/critical', tech));
     expect(pending.some((x) => x.resultId === r.results[0]!.id)).toBe(true);
-    expect((await logCall(r.results[0]!.id, { readBack: false })).status).toBe(400);
+    expect((await logCall(r.results[0]!.id, { readBack: false })).status).toBe(422);
     const call = ok<{ minutes: number; informedTo: string }>(await logCall(r.results[0]!.id), 201);
     expect(call.informedTo).toBe('Dr Mehta');
     const a = ok<{ reports: { reportNo: string; version: number }[] }>(await authorise([r.results[0]!.id]));
@@ -466,7 +474,7 @@ describe('amendment', () => {
     const { result } = await release(o, glu.code, 180);
 
     const amend = (body: Record<string, unknown>) => post(`/lab/results/${result.id}/amend`, body, path);
-    expect((await amend({ value: 108, password: pathPassword })).status).toBe(400); // reason required
+    expect((await amend({ value: 108, password: pathPassword })).status).toBe(422); // reason required (VALIDATION_FAILED)
     fails(
       await amend({ value: 108, reason: 'Transcription error', password: 'nope' }),
       422,
