@@ -603,3 +603,45 @@ package.manage / corporate.manage`. CASHIER: ip.view, ip.deposit. BILLING_EXECUT
   doctor, and are left out of the cumulative view. The HIV consent / counselling flow is later.
 - **Demo catalog** (`pnpm db:seed:demo`, dev only): 15 tests, CBC and lipid panels, 2 analyzers, with demo
   intervals the Lab Director must replace. Tests make their own masters through the API.
+
+## A19 · M09 emergency (ER) API (24-12-2026)
+
+- **Unknown patients** are real patient rows (UHID from the gapless series, registration source ER) named
+  "Unknown Male 4" from a daily counter per sex (`er_day_counters`), with `is_unknown = true`. The mobile column is
+  required, so it holds the ER desk number (setting `er.deskMobile`) until the real details are known. ER
+  registration skips the duplicate block and the guardian / address rules (BR-01); the desk completes the profile or
+  merges it later (M01).
+- **Merges**: M01 keeps other modules' rows on the merged id, so ER reads resolve identity instead of moving rows:
+  `mergedIdsOf` for a patient's history, `currentPatientBriefs` to show the surviving UHID (with `mergedFrom`). The
+  MLC number never changes.
+- **Visit numbers** `ER-YYMMDD-NNNN` come from the ER daily counter (like lab tube numbers); MLC (`MLC/26-27/NNNNN`)
+  and code (`CB/26-27/NNNN`) numbers come from `lib/numbering`, so they are gapless per financial year, not per
+  calendar year as the spec's examples show.
+- **ESI**: the system suggests (rules in `er/rules.ts`: ESI 1 no pulse / apnoea / unresponsive / GCS ≤ 8 / SpO₂ < 90;
+  ESI 2 any red flag, danger vitals or the nurse's high-risk tick; 3 / 4 / 5 by resources expected); the nurse's final
+  ESI needs a reason when different. Vitals or a reason why not. Re-triage due per ESI 3–5 (setting); ESI 1–2 have no
+  timer. Thresholds are the spec's illustration for the ER head to confirm.
+- **Admit**: the ER creates the IPD bed request (source ER, sourceRef = visit id, EMERGENCY) through the IPD service;
+  with a bed it admits at once, otherwise the visit is BOARDING. IPD calls `er/hooks.ts` inside its own admit /
+  cancel transactions: admitting closes the visit and moves its open ER charges to the stay; cancelling puts the
+  visit back in treatment. (hooks.ts does not import IPD, so there is no import cycle.) If the immediate admit fails
+  (bed just taken) the visit stays boarding and the reason comes back as a warning, not an error.
+- **ER charges**: the registration fee (setting `er.feeServiceCode`, source `ER` / visit id) and treatment rows with
+  a rate-list service (source `ER` / treatment id) are open charges; nothing waits for payment. Admission moves open
+  ones to the inpatient account (`moveOpenChargesToAdmission`).
+- **Who does what**: `er.register` desk and nurses; `er.triage` nurses; `er.treat` nurses and ER doctors (treatment,
+  notes); `er.disposition` ER doctors (taking the patient = door-to-doctor, and closing the visit); `er.mlc` ER
+  doctors only (privacy tier 3; the visit shows just the MLC number); `code.activate` all clinical staff,
+  `code.record` doctors, nurses, anaesthetists.
+- **MLC**: police station + intimation time required on every save (422 MLC_INTIMATION_MISSING); editable with a
+  version check until signed; signing needs at least one injury entry ("no external injury" counts); then addenda
+  only (409 RECORD_SIGNED). Evidence handovers are appended any time. The MLC officer list (setting `er.mlcMobiles`)
+  gets the number and time only.
+- **Codes** run anywhere in the hospital (ward, OPD, ER). The team per code type (setting `er.codeTeams`, mobiles) is
+  messaged through `lib/notify` in the activation transaction; there is no pager hardware. STEMI / stroke / trauma
+  start with the door time (ER arrival) as a milestone; intervals (team response, door-to-ECG / CT / needle /
+  balloon) are worked out on read.
+- **Pre-alerts** are entered by ER staff (`er.register`); the ambulance app comes later. Registering on a pre-alert
+  marks it arrived.
+- **Lab on the board**: tests ordered for the patient since arrival (any lab order: the ER orders as a STAT walk-in),
+  pending count and critical flag (`lab.statusForEr`). No new lab order source was added.
