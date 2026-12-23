@@ -440,6 +440,8 @@ model PatientPatient {
   /// ABHA linking comes in A25 (saved only when verified by ABDM)
   abhaNumber               String?                   @unique @map("abha_number")
   isMlc                    Boolean                   @default(false) @map("is_mlc")
+  /// an unidentified ER patient ("Unknown Male 4", spec M09 F2): merged into the real record once known
+  isUnknown                Boolean                   @default(false) @map("is_unknown")
   /// lib/storage key of the photo (upload comes later)
   photoFileKey             String?                   @map("photo_file_key")
   /// false for a quick registration until the address is filled
@@ -3661,4 +3663,347 @@ model LabQcLock {
 
   @@unique([analyzerId, testId], map: "lab_qc_locks_open_key", where: raw("unlocked_at IS NULL"))
   @@map("lab_qc_locks")
+}
+
+// ---------------------------------------------------------------------------------------------
+// er: Emergency (A19, spec M09 ER part). Visits, triage, bays, notes, treatment given, MLC register, emergency
+// codes and ambulance pre-alerts. Patients, beds, admissions and charges stay in their own modules.
+// ---------------------------------------------------------------------------------------------
+
+enum ErArrivalMode {
+  WALK_IN
+  AMBULANCE_108
+  PRIVATE_AMB
+  POLICE
+  REFERRED
+}
+
+enum ErVisitStatus {
+  ARRIVED
+  TRIAGED
+  IN_TREATMENT
+  /// admit decided, waiting for an IPD bed (the boarding timer runs)
+  BOARDING
+  CLOSED
+}
+
+enum ErDisposition {
+  ADMIT
+  DISCHARGE
+  REFER
+  LAMA
+  DAMA
+  ABSCONDED
+  LWBS
+  DIED
+  BROUGHT_DEAD
+}
+
+enum ErZone {
+  RESUS
+  ACUTE
+  FAST_TRACK
+  OBS
+}
+
+enum ErTreatmentKind {
+  DRUG
+  FLUID
+  PROCEDURE
+  OTHER
+}
+
+enum ErMlcType {
+  RTA
+  ASSAULT
+  POISONING
+  BURNS
+  FALL
+  SEXUAL_ASSAULT
+  OTHER
+}
+
+enum ErInjuryNature {
+  SIMPLE
+  GRIEVOUS
+  OPINION_RESERVED
+}
+
+enum ErCodeType {
+  BLUE
+  STROKE
+  STEMI
+  TRAUMA
+  MCI
+  PEDIATRIC
+}
+
+enum ErCodeStatus {
+  ACTIVE
+  CLOSED
+}
+
+enum ErCodeOutcome {
+  ROSC
+  DIED
+  TRANSFERRED
+  STOOD_DOWN
+}
+
+enum ErCodeEventKind {
+  TEAM_ARRIVED
+  CPR
+  RHYTHM
+  SHOCK
+  DRUG
+  AIRWAY
+  MILESTONE
+  NOTE
+}
+
+enum ErPreAlertStatus {
+  EXPECTED
+  ARRIVED
+  CANCELLED
+}
+
+/// A treatment place in the ER: R-2 (resus), A-5 (acute), F-3 (fast track), O-1 (observation).
+model ErBay {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  code      String    @unique
+  name      String
+  zone      ErZone
+  sortOrder Int       @default(0) @map("sort_order")
+  isActive  Boolean   @default(true) @map("is_active")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  visits    ErVisit[]
+
+  @@map("er_bays")
+}
+
+/// One emergency encounter: ER-YYMMDD-NNNN from a daily counter. One open visit per patient and per bay.
+model ErVisit {
+  id                 String         @id @default(uuid(7)) @db.Uuid
+  visitNo            String         @unique @map("visit_no")
+  /// patient_patients.id (no foreign key: modules do not reach into other modules' tables)
+  patientId          String         @map("patient_id") @db.Uuid
+  arrivalMode        ErArrivalMode  @map("arrival_mode")
+  /// who brought the patient, free text and optional (Good Samaritan, spec BR-05)
+  broughtBy          String?        @map("brought_by")
+  preAlertId         String?        @unique @map("pre_alert_id") @db.Uuid
+  preAlert           ErPreAlert?    @relation(fields: [preAlertId], references: [id], onDelete: Restrict)
+  complaint          String         @default("")
+  status             ErVisitStatus  @default(ARRIVED)
+  arrivedAt          DateTime       @map("arrived_at") @db.Timestamptz(3)
+  triagedAt          DateTime?      @map("triaged_at") @db.Timestamptz(3)
+  /// first seen by a doctor (door-to-doctor)
+  seenAt             DateTime?      @map("seen_at") @db.Timestamptz(3)
+  /// auth_users.id of the treating doctor
+  doctorUserId       String?        @map("doctor_user_id") @db.Uuid
+  /// the latest triage (copied for the board)
+  esi                Int?
+  nextTriageAt       DateTime?      @map("next_triage_at") @db.Timestamptz(3)
+  bayId              String?        @map("bay_id") @db.Uuid
+  bay                ErBay?         @relation(fields: [bayId], references: [id], onDelete: Restrict)
+  mlc                Boolean        @default(false)
+  disposition        ErDisposition?
+  /// what the disposition needs: discharge summary, referral, LAMA / DAMA form, death details
+  dispositionDetails Json?          @map("disposition_details")
+  dispositionAt      DateTime?      @map("disposition_at") @db.Timestamptz(3)
+  dispositionById    String?        @map("disposition_by_id") @db.Uuid
+  admitDecisionAt    DateTime?      @map("admit_decision_at") @db.Timestamptz(3)
+  /// ipd_admission_requests.id / ipd_admissions.id
+  admissionRequestId String?        @map("admission_request_id") @db.Uuid
+  admissionId        String?        @map("admission_id") @db.Uuid
+  leftErAt           DateTime?      @map("left_er_at") @db.Timestamptz(3)
+  createdById        String         @map("created_by_id") @db.Uuid
+  version            Int            @default(1)
+  createdAt          DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+  triages            ErTriage[]
+  notes              ErNote[]
+  treatments         ErTreatment[]
+  mlcRecord          ErMlc?
+
+  @@unique([patientId], map: "er_visits_patient_open_key", where: raw("status <> 'CLOSED'::\"ErVisitStatus\""))
+  @@unique([bayId], map: "er_visits_bay_open_key", where: raw("status <> 'CLOSED'::\"ErVisitStatus\" AND bay_id IS NOT NULL"))
+  @@index([status, arrivedAt])
+  @@index([disposition, arrivedAt])
+  @@index([patientId])
+  @@map("er_visits")
+}
+
+/// Triage and every re-triage (seq 1, 2, …): vitals, red flags, the suggested and the final ESI.
+model ErTriage {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  visitId        String   @map("visit_id") @db.Uuid
+  visit          ErVisit  @relation(fields: [visitId], references: [id], onDelete: Restrict)
+  seq            Int
+  complaint      String
+  /// sbp, dbp, hr, rr, spo2, tempC, gcsE, gcsV, gcsM, gcs, pain, onOxygen, noPulse, apnoea, unresponsive
+  vitals         Json
+  /// why vitals were not taken (spec validation: vitals or a reason)
+  noVitalsReason String?  @map("no_vitals_reason")
+  redFlags       String[] @default([]) @map("red_flags")
+  esiSuggested   Int      @map("esi_suggested")
+  esiFinal       Int      @map("esi_final")
+  overrideReason String?  @map("override_reason")
+  byId           String   @map("by_id") @db.Uuid
+  at             DateTime @default(now()) @db.Timestamptz(3)
+
+  @@unique([visitId, seq])
+  @@map("er_triages")
+}
+
+/// An ER note, signed when saved; a correction is an addendum pointing at it (spec BR-19).
+model ErNote {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  visitId   String   @map("visit_id") @db.Uuid
+  visit     ErVisit  @relation(fields: [visitId], references: [id], onDelete: Restrict)
+  parentId  String?  @map("parent_id") @db.Uuid
+  text      String
+  byId      String   @map("by_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([visitId])
+  @@map("er_notes")
+}
+
+/// Treatment given in the ER (drug, fluid, procedure). A rate-list service makes an open charge (source ER).
+model ErTreatment {
+  id          String          @id @default(uuid(7)) @db.Uuid
+  visitId     String          @map("visit_id") @db.Uuid
+  visit       ErVisit         @relation(fields: [visitId], references: [id], onDelete: Restrict)
+  kind        ErTreatmentKind
+  description String
+  dose        String?
+  route       String?
+  serviceId   String?         @map("service_id") @db.Uuid
+  qty         Int             @default(1)
+  givenAt     DateTime        @map("given_at") @db.Timestamptz(3)
+  byId        String          @map("by_id") @db.Uuid
+  createdAt   DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([visitId])
+  @@map("er_treatments")
+}
+
+/// Medico-legal case: MLC/26-27/01287 from the gapless MLC series. Police details are required; once signed it
+/// only takes addenda (409 RECORD_SIGNED). Privacy tier 3: only er.mlc may read it.
+model ErMlc {
+  id                  String          @id @default(uuid(7)) @db.Uuid
+  mlcNo               String          @unique @map("mlc_no")
+  visitId             String          @unique @map("visit_id") @db.Uuid
+  visit               ErVisit         @relation(fields: [visitId], references: [id], onDelete: Restrict)
+  patientId           String          @map("patient_id") @db.Uuid
+  type                ErMlcType
+  /// optional, never forced (Good Samaritan): { name?, mobile?, relation?, goodSamaritan }
+  broughtBy           Json?           @map("brought_by")
+  incidentAt          DateTime?       @map("incident_at") @db.Timestamptz(3)
+  incidentPlace       String?         @map("incident_place")
+  identificationMarks String?         @map("identification_marks")
+  /// [{ site, kind, sizeCm?, x?, y?, note? }] (body-map points)
+  injuries            Json            @default("[]")
+  nature              ErInjuryNature?
+  /// { station, officer, intimatedAt, mode }
+  police              Json
+  /// [{ item, sealedBy, handedTo, at }], append-only (chain of custody)
+  evidence            Json            @default("[]")
+  signedById          String?         @map("signed_by_id") @db.Uuid
+  signedAt            DateTime?       @map("signed_at") @db.Timestamptz(3)
+  createdById         String          @map("created_by_id") @db.Uuid
+  version             Int             @default(1)
+  createdAt           DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+  addenda             ErMlcAddendum[]
+
+  @@index([patientId])
+  @@map("er_mlc_records")
+}
+
+model ErMlcAddendum {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  mlcId     String   @map("mlc_id") @db.Uuid
+  mlc       ErMlc    @relation(fields: [mlcId], references: [id], onDelete: Restrict)
+  text      String
+  byId      String   @map("by_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([mlcId])
+  @@map("er_mlc_addenda")
+}
+
+/// An emergency code anywhere in the hospital: CB/26-27/0091. The timeline is append-only.
+model ErCode {
+  id            String         @id @default(uuid(7)) @db.Uuid
+  codeNo        String         @unique @map("code_no")
+  type          ErCodeType
+  location      String
+  patientId     String?        @map("patient_id") @db.Uuid
+  visitId       String?        @map("visit_id") @db.Uuid
+  status        ErCodeStatus   @default(ACTIVE)
+  activatedAt   DateTime       @map("activated_at") @db.Timestamptz(3)
+  activatedById String         @map("activated_by_id") @db.Uuid
+  teamArrivedAt DateTime?      @map("team_arrived_at") @db.Timestamptz(3)
+  /// { DOOR?, ECG?, CT?, NEEDLE?, BALLOON?, … } → ISO time
+  milestones    Json           @default("{}")
+  outcome       ErCodeOutcome?
+  closedAt      DateTime?      @map("closed_at") @db.Timestamptz(3)
+  closedById    String?        @map("closed_by_id") @db.Uuid
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+  events        ErCodeEvent[]
+
+  @@index([status, activatedAt])
+  @@index([patientId])
+  @@map("er_codes")
+}
+
+model ErCodeEvent {
+  id        String          @id @default(uuid(7)) @db.Uuid
+  codeId    String          @map("code_id") @db.Uuid
+  code      ErCode          @relation(fields: [codeId], references: [id], onDelete: Restrict)
+  kind      ErCodeEventKind
+  /// MILESTONE only: DOOR, ECG, CT, NEEDLE, BALLOON, …
+  milestone String?
+  detail    String          @default("")
+  at        DateTime        @db.Timestamptz(3)
+  byId      String          @map("by_id") @db.Uuid
+  createdAt DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([codeId, at])
+  @@map("er_code_events")
+}
+
+/// An ambulance on its way (entered by ER staff until an ambulance app exists).
+model ErPreAlert {
+  id          String           @id @default(uuid(7)) @db.Uuid
+  source      ErArrivalMode
+  unitNo      String?          @map("unit_no")
+  eta         DateTime         @db.Timestamptz(3)
+  complaint   String
+  /// sbp, hr, spo2, gcs, … as reported by the crew
+  vitals      Json             @default("{}")
+  gender      String?
+  ageYears    Int?             @map("age_years")
+  status      ErPreAlertStatus @default(EXPECTED)
+  createdById String           @map("created_by_id") @db.Uuid
+  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+  visit       ErVisit?
+
+  @@index([status, eta])
+  @@map("er_pre_alerts")
+}
+
+/// Daily counters (IST day YYMMDD): kind VISIT for ER-YYMMDD-NNNN, UNKNOWN_M / UNKNOWN_F / UNKNOWN_OTHER for
+/// "Unknown Male 4". Locked per row, like the lab sample counter.
+model ErDayCounter {
+  day       String
+  kind      String
+  nextValue Int    @default(1) @map("next_value")
+
+  @@id([day, kind])
+  @@map("er_day_counters")
 }

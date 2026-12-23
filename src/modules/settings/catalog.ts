@@ -138,6 +138,63 @@ export const SETTINGS = {
     default: 30,
     description: 'Target time from a critical result to the call (quality indicator)',
   }),
+  'er.deskMobile': define({
+    schema: z.string().regex(/^[6-9]\d{9}$/, 'A 10-digit mobile starting 6-9'),
+    default: '9000000000',
+    description:
+      'Mobile saved on an unknown ER patient (the ER desk number) until the real details are known; set it to the ER desk phone',
+  }),
+  'er.feeServiceCode': define({
+    schema: z.string().max(30),
+    default: 'ER_REG',
+    description:
+      'Rate-list service charged once per ER visit (emergency registration fee); empty or inactive = no fee. Payment never holds up treatment',
+  }),
+  'er.retriageMinutes': define({
+    schema: z.object({ '3': z.number().int().min(5).max(240), '4': z.number().int().min(5).max(480), '5': z.number().int().min(5).max(480) }),
+    default: { '3': 30, '4': 60, '5': 60 },
+    description: 'Re-triage due this many minutes after a triage, per ESI level (ESI 1–2 are with the doctor)',
+  }),
+  'er.doctorTargetMinutes': define({
+    schema: z.object({
+      '1': z.number().int().min(0).max(60),
+      '2': z.number().int().min(0).max(120),
+      '3': z.number().int().min(0).max(240),
+      '4': z.number().int().min(0).max(480),
+      '5': z.number().int().min(0).max(480),
+    }),
+    default: { '1': 0, '2': 10, '3': 30, '4': 60, '5': 120 },
+    description: 'Door-to-doctor target per ESI level; the board shows a patient not yet seen past it in red',
+  }),
+  'er.triageTargetMinutes': define({
+    schema: z.number().int().min(1).max(60),
+    default: 5,
+    description: 'Door-to-triage target (spec BR-02); later triage shows as late on the board and in reports',
+  }),
+  'er.boardingAlertMinutes': define({
+    schema: z.number().int().min(15).max(1440),
+    default: 120,
+    description: 'An admitted patient still waiting in the ER for a bed longer than this counts as boarding too long',
+  }),
+  'er.preAlertMobiles': define({
+    schema: z.array(z.string().regex(/^[6-9]\d{9}$/)).max(20),
+    default: [],
+    description: 'Mobiles told about an ambulance pre-alert (ER in-charge, ER doctor on duty)',
+  }),
+  'er.codeTeams': define({
+    schema: z.partialRecord(
+      z.enum(['BLUE', 'STROKE', 'STEMI', 'TRAUMA', 'MCI', 'PEDIATRIC']),
+      z.array(z.string().regex(/^[6-9]\d{9}$/)).max(30),
+    ),
+    default: {},
+    description:
+      'Who is paged for each code type (mobiles); the message goes out through the notification service when the code is activated',
+  }),
+  'er.mlcMobiles': define({
+    schema: z.array(z.string().regex(/^[6-9]\d{9}$/)).max(20),
+    default: [],
+    description: 'Mobiles told when an MLC is registered (MLC officer, CMO)',
+  }),
   'pharmacy.nearExpiryDays': define({
     schema: z.number().int().min(1).max(365),
     default: 90,

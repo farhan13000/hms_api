@@ -32,6 +32,8 @@ export const DOC_TYPES = {
   CLAIM: { prefix: 'CLM', label: 'Insurance / scheme claim', padding: 6, shortFy: false },
   LAB_ORDER: { prefix: 'LAB', label: 'Lab order', padding: 6, shortFy: false },
   LAB_REPORT: { prefix: 'RPT', label: 'Lab report', padding: 7, shortFy: true },
+  MLC: { prefix: 'MLC', label: 'Medico-legal case (MLC register)', padding: 5, shortFy: true },
+  CODE_EVENT: { prefix: 'CB', label: 'Emergency code (blue, STEMI, stroke…)', padding: 4, shortFy: true },
 } as const;
 export type DocType = keyof typeof DOC_TYPES;
 export const DOC_TYPE_KEYS = Object.keys(DOC_TYPES) as [DocType, ...DocType[]];
