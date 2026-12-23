@@ -52,6 +52,11 @@ const violated = (err: unknown, index: string) =>
   isUniqueViolation(err) &&
   JSON.stringify((err as Prisma.PrismaClientKnownRequestError).meta ?? {}).includes(index);
 
+/**
+ * Admit and request-cancel can also run another module's work in the same transaction (an ER bed request closes or
+ * reopens the ER visit and moves its charges, A19), so they get more than Prisma's default 10 s.
+ */
+const HOOK_TX = { maxWait: 10_000, timeout: 30_000 } as const;
 const ACTIVE: ('ADMITTED' | 'DISCHARGE_ADVISED')[] = ['ADMITTED', 'DISCHARGE_ADVISED'];
 const OPEN_REQUEST: ('WAITING' | 'RESERVED')[] = ['WAITING', 'RESERVED'];
 const OPEN_TRANSFER: ('REQUESTED' | 'ACCEPTED')[] = ['REQUESTED', 'ACCEPTED'];
@@ -869,7 +874,7 @@ export async function cancelRequest(id: string, input: In<typeof S.CancelBody>, 
       before: { status: req.status },
       after: { status: 'CANCELLED', cancelReason: input.reason },
     });
-  });
+  }, HOOK_TX);
   return getRequest(id);
 }
 
@@ -1183,7 +1188,7 @@ export async function admit(input: In<typeof S.Admit>, overrides: Overrides, met
         after: { ...row, bedCode: bed.code, genderRuleOverridden: !!mismatch },
       });
       return admissionId;
-    });
+    }, HOOK_TX);
   } catch (err) {
     if (violated(err, 'patient_active')) throw activeAdmissionExists();
     if (isUniqueViolation(err)) throw conflict('BED_NOT_AVAILABLE', 'Someone else just took this bed.');
