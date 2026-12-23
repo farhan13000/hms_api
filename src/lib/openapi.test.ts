@@ -380,4 +380,41 @@ describe('OpenAPI', () => {
     const wrong = expected.filter(([path, method, id]) => doc.paths[path]?.[method]?.operationId !== id);
     expect(wrong).toEqual([]);
   });
+
+  it('lists the A19 ER endpoints', async () => {
+    const doc = bodyOf<Doc>(await request(app).get('/api/v1/openapi.json'));
+    const expected: [string, string, string][] = [
+      ['/er/bays', 'get', 'listErBays'],
+      ['/er/bays', 'post', 'createErBay'],
+      ['/er/bays/{id}', 'patch', 'updateErBay'],
+      ['/er/visits', 'post', 'createErVisit'],
+      ['/er/visits', 'get', 'listErVisits'],
+      ['/er/visits/{id}', 'get', 'getErVisit'],
+      ['/er/visits/{id}', 'patch', 'updateErVisit'],
+      ['/er/triage/preview', 'post', 'previewErEsi'],
+      ['/er/visits/{id}/triage', 'post', 'triageErVisit'],
+      ['/er/visits/{id}/take', 'post', 'takeErVisit'],
+      ['/er/visits/{id}/treatments', 'post', 'addErTreatment'],
+      ['/er/visits/{id}/notes', 'post', 'addErNote'],
+      ['/er/visits/{id}/disposition', 'post', 'disposeErVisit'],
+      ['/er/board', 'get', 'erBoard'],
+      ['/er/pre-alerts', 'get', 'listErPreAlerts'],
+      ['/er/pre-alerts', 'post', 'createErPreAlert'],
+      ['/er/pre-alerts/{id}/cancel', 'post', 'cancelErPreAlert'],
+      ['/er/visits/{id}/mlc', 'post', 'createErMlc'],
+      ['/er/mlc', 'get', 'listErMlc'],
+      ['/er/mlc/{id}', 'get', 'getErMlc'],
+      ['/er/mlc/{id}', 'patch', 'updateErMlc'],
+      ['/er/mlc/{id}/sign', 'post', 'signErMlc'],
+      ['/er/mlc/{id}/addenda', 'post', 'addErMlcAddendum'],
+      ['/er/mlc/{id}/evidence', 'post', 'addErMlcEvidence'],
+      ['/codes', 'post', 'activateCode'],
+      ['/codes', 'get', 'listCodes'],
+      ['/codes/{id}', 'get', 'getCode'],
+      ['/codes/{id}/events', 'post', 'addCodeEvent'],
+      ['/codes/{id}/close', 'post', 'closeCode'],
+    ];
+    const wrong = expected.filter(([path, method, id]) => doc.paths[path]?.[method]?.operationId !== id);
+    expect(wrong).toEqual([]);
+  });
 });
