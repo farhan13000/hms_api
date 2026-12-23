@@ -189,6 +189,45 @@ export async function cancelOpenCharge(
   return 'cancelled';
 }
 
+/**
+ * Moves a module's open charges onto an inpatient stay, inside the caller's transaction (ER, A19: the patient is
+ * admitted from the ER, so the ER fee and procedures go on the inpatient bill instead of the OPD counter). Only OPEN
+ * charges with no stay yet move; billed or cancelled ones stay where they are. Returns how many moved.
+ */
+export async function moveOpenChargesToAdmission(
+  tx: Tx,
+  ref: { sourceModule: string; sourceRefs: readonly string[]; admissionId: string },
+  meta: Meta,
+): Promise<number> {
+  if (!ref.sourceRefs.length) return 0;
+  const rows = await tx.billingCharge.findMany({
+    where: {
+      sourceModule: ref.sourceModule,
+      sourceRef: { in: [...ref.sourceRefs] },
+      status: 'OPEN',
+      admissionId: null,
+    },
+    select: { id: true },
+  });
+  if (!rows.length) return 0;
+  const ids = rows.map((r) => r.id);
+  const { count } = await tx.billingCharge.updateMany({
+    where: { id: { in: ids }, status: 'OPEN', admissionId: null },
+    data: { admissionId: ref.admissionId },
+  });
+  for (const id of ids) {
+    await audit(tx, {
+      ...meta,
+      action: 'move_to_admission',
+      entity: 'billing_charge',
+      entityId: id,
+      before: { admissionId: null },
+      after: { admissionId: ref.admissionId },
+    });
+  }
+  return count;
+}
+
 export type ChargeRow = Prisma.BillingChargeGetPayload<object>;
 export const toCharge = (c: ChargeRow) => ({
   id: c.id,

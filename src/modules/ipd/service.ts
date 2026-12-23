@@ -18,6 +18,7 @@ import { next } from '../../lib/numbering.js';
 import { prisma, type Tx } from '../../lib/prisma.js';
 import { storage } from '../../lib/storage.js';
 import { addDays, dateIST, dbDateToString, istInstant, stringToDbDate } from '../../lib/time.js';
+import { onAdmittedFromEr, onErRequestCancelled } from '../er/hooks.js';
 import { departmentBriefs, doctorBriefs, doctorForOpd } from '../masters/service.js';
 import { getVisit } from '../opd/service.js';
 import { markDeceased, patientBriefs, patientForAdmission } from '../patient/service.js';
@@ -857,6 +858,9 @@ export async function cancelRequest(id: string, input: In<typeof S.CancelBody>, 
       where: { id },
       data: { status: 'CANCELLED', cancelReason: input.reason },
     });
+    if (req.source === 'ER' && req.sourceRef) {
+      await onErRequestCancelled(tx, req.sourceRef, id, input.reason, meta);
+    }
     await audit(tx, {
       ...meta,
       action: 'cancel',
@@ -1167,6 +1171,10 @@ export async function admit(input: In<typeof S.Admit>, overrides: Overrides, met
         },
       });
       await tx.ipdAdmissionRequest.update({ where: { id: req.id }, data: { status: 'ADMITTED' } });
+      // from the ER (A19): the boarding ER visit closes and its open charges move to this stay
+      if (req.source === 'ER' && req.sourceRef) {
+        await onAdmittedFromEr(tx, req.sourceRef, { id: admissionId, admittedAt: now }, meta);
+      }
       await audit(tx, {
         ...meta,
         action: 'admit',

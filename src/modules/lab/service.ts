@@ -1079,3 +1079,57 @@ export async function aliquot(sampleId: string, input: In<typeof S.Aliquot>, vie
 }
 
 export { orderInclude };
+
+// ================================================================================================================
+// For the ER track board (A19)
+// ================================================================================================================
+
+export type ErLabStatus = {
+  /** tests ordered since the time given and not authorised yet */
+  pending: number;
+  /** a current result of one of those tests (authorised or not) is critical */
+  critical: boolean;
+  tests: { code: string; name: string; status: string; critical: boolean }[];
+};
+
+/**
+ * The lab side of each ER patient since they arrived (spec M09 W2 "pending" column): per patient id, the tests
+ * ordered at or after `since[patientId]`, how many are still open, and whether any result is critical. Values of
+ * privacy tier 3 tests are not involved (only the critical flag, as the lab's own critical list shows it).
+ */
+export async function statusForEr(since: ReadonlyMap<string, Date>): Promise<Map<string, ErLabStatus>> {
+  const out = new Map<string, ErLabStatus>();
+  if (!since.size) return out;
+  const oldest = new Date(Math.min(...[...since.values()].map((d) => d.getTime())));
+  const orders = await prisma.labOrder.findMany({
+    where: { patientId: { in: [...since.keys()] }, createdAt: { gte: oldest } },
+    select: {
+      patientId: true,
+      createdAt: true,
+      items: {
+        where: { status: { notIn: ['CANCELLED'] } },
+        select: {
+          testId: true,
+          status: true,
+          results: { orderBy: { version: 'desc' }, select: { status: true, critical: true } },
+        },
+      },
+    },
+  });
+  const tests = await testsById(orders.flatMap((o) => o.items.map((i) => i.testId)));
+  for (const o of orders) {
+    const from = since.get(o.patientId);
+    if (!from || o.createdAt < from) continue;
+    const row = out.get(o.patientId) ?? { pending: 0, critical: false, tests: [] };
+    for (const it of o.items) {
+      const t = tests.get(it.testId);
+      const current = it.results.find((r) => r.status !== 'SUPERSEDED');
+      const critical = current?.critical ?? false;
+      if (it.status !== 'AUTHORISED' && it.status !== 'REJECTED') row.pending++;
+      row.critical ||= critical;
+      row.tests.push({ code: t?.code ?? '', name: t?.name ?? '', status: it.status, critical });
+    }
+    out.set(o.patientId, row);
+  }
+  return out;
+}

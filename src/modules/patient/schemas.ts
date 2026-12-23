@@ -168,6 +168,7 @@ export const Patient = registry.register(
     emergencyContactMobile: z.string().nullable(),
     abhaNumber: z.string().nullable(),
     isMlc: z.boolean(),
+    isUnknown: z.boolean().openapi({ description: 'An unidentified ER patient, to be merged once known' }),
     photoFileKey: z.string().nullable(),
     profileComplete: z.boolean(),
     registrationSource: RegistrationSource,

@@ -100,6 +100,7 @@ function toPatient(p: Row) {
     emergencyContactMobile: p.emergencyContactMobile,
     abhaNumber: p.abhaNumber,
     isMlc: p.isMlc,
+    isUnknown: p.isUnknown,
     photoFileKey: p.photoFileKey,
     profileComplete: p.profileComplete,
     registrationSource: p.registrationSource,
@@ -737,4 +738,115 @@ export async function markDeceased(tx: Tx, id: string, meta: Meta) {
     before: { status: before.status },
     after: { status: 'DECEASED' },
   });
+}
+
+// ---- emergency (ER, A19) ----------------------------------------------------------------------------------------
+
+export type EmergencyPatientInput = {
+  firstName: string;
+  lastName?: string | null;
+  gender: 'M' | 'F' | 'OTHER';
+  ageYears: number;
+  /** the patient's mobile, or the ER desk number for an unknown patient */
+  mobile: string;
+  isUnknown: boolean;
+  isMlc: boolean;
+};
+
+/**
+ * Registers a patient at the ER desk, inside the ER's transaction (spec M09 F1 / F2, BR-01: treatment never waits).
+ * Unlike createPatient there is no duplicate block and no guardian / address rule: the record is a quick profile
+ * that the front office completes later, or merges into the real record (an unknown patient). UHID from the
+ * gapless series, registration source ER.
+ */
+export async function registerForEmergency(tx: Tx, input: EmergencyPatientInput, meta: Meta) {
+  const dob = estimatedDob(input.ageYears);
+  const fields = { firstName: input.firstName, lastName: input.lastName ?? null };
+  const uhid = withCheckDigit(await nextNumber(tx, 'UHID'));
+  const row = await tx.patientPatient.create({
+    data: {
+      ...fields,
+      uhid,
+      gender: input.gender,
+      dateOfBirth: dobToDate(dob),
+      dobEstimated: true,
+      mobile: input.mobile,
+      searchName: searchName(fields),
+      profileComplete: false,
+      registrationSource: 'ER',
+      isUnknown: input.isUnknown,
+      isMlc: input.isMlc,
+      registeredById: meta.actorId,
+    },
+    include,
+  });
+  const patient = toPatient(row);
+  await audit(tx, { ...meta, action: 'create', entity: ENTITY, entityId: row.id, after: patient });
+  return toBrief(row);
+}
+
+/**
+ * The patient the ER may open a visit for: 404 PATIENT_NOT_FOUND, 409 PATIENT_MERGED (with the survivor). A deceased
+ * record is refused (423 PATIENT_BLOCKED); an inactive one is not (emergency care is never refused).
+ */
+export async function patientForEmergency(id: string) {
+  const row = await prisma.patientPatient.findUnique({ where: { id }, select: { ...briefSelect, isMlc: true } });
+  if (!row) throw patientNotFound();
+  if (row.status === 'MERGED') throw merged(row);
+  if (row.status === 'DECEASED') throw new AppError(423, 'PATIENT_BLOCKED', "This patient's record is deceased.");
+  return { ...toBrief(row), isMlc: row.isMlc };
+}
+
+/** Sets the MLC flag on a patient inside the caller's transaction (an ER visit marked medico-legal). */
+export async function flagMlc(tx: Tx, id: string, meta: Meta) {
+  const { count } = await tx.patientPatient.updateMany({
+    where: { id, isMlc: false },
+    data: { isMlc: true, version: { increment: 1 } },
+  });
+  if (count) {
+    await audit(tx, { ...meta, action: 'flag_mlc', entity: ENTITY, entityId: id, after: { isMlc: true } });
+  }
+}
+
+/**
+ * A patient id and every record merged into it (M01 merge keeps the other modules' rows on the merged id). Other
+ * modules list a patient's history with it, so records of an unknown patient show under the real UHID (M09 BR-03).
+ */
+export async function mergedIdsOf(id: string): Promise<string[]> {
+  const rows = await prisma.patientPatient.findMany({ where: { mergedIntoId: id }, select: { id: true } });
+  return [id, ...rows.map((r) => r.id)];
+}
+
+/**
+ * Like patientBriefs, but a merged record shows as the record it was merged into (with mergedFrom = its own
+ * brief), so lists show today's identity of the patient.
+ */
+export async function currentPatientBriefs(ids: readonly string[]) {
+  type Current = ReturnType<typeof toBrief> & {
+    isUnknown: boolean;
+    mergedFrom: { id: string; uhid: string } | null;
+  };
+  const out = new Map<string, Current>();
+  if (!ids.length) return out;
+  const select = { ...briefSelect, isUnknown: true } satisfies Prisma.PatientPatientSelect;
+  const rows = await prisma.patientPatient.findMany({ where: { id: { in: [...new Set(ids)] } }, select });
+  const survivorIds = rows.flatMap((r) => (r.mergedInto ? [r.mergedInto.id] : []));
+  const survivors = survivorIds.length
+    ? new Map(
+        (await prisma.patientPatient.findMany({ where: { id: { in: survivorIds } }, select })).map((r) => [
+          r.id,
+          r,
+        ]),
+      )
+    : new Map<string, (typeof rows)[number]>();
+  for (const r of rows) {
+    const s = r.mergedInto ? survivors.get(r.mergedInto.id) : undefined;
+    out.set(
+      r.id,
+      s
+        ? { ...toBrief(s), isUnknown: s.isUnknown, mergedFrom: { id: r.id, uhid: r.uhid } }
+        : { ...toBrief(r), isUnknown: r.isUnknown, mergedFrom: null },
+    );
+  }
+  return out;
 }
