@@ -417,4 +417,44 @@ describe('OpenAPI', () => {
     const wrong = expected.filter(([path, method, id]) => doc.paths[path]?.[method]?.operationId !== id);
     expect(wrong).toEqual([]);
   });
+
+  it('lists the A20 OT endpoints', async () => {
+    const doc = bodyOf<Doc>(await request(app).get('/api/v1/openapi.json'));
+    const expected: [string, string, string][] = [
+      ['/ot/theatres', 'get', 'listOtTheatres'],
+      ['/ot/theatres', 'post', 'createOtTheatre'],
+      ['/ot/theatres/{id}', 'patch', 'updateOtTheatre'],
+      ['/ot/procedures', 'get', 'listOtProcedures'],
+      ['/ot/procedures', 'post', 'createOtProcedure'],
+      ['/ot/procedures/{id}', 'patch', 'updateOtProcedure'],
+      ['/ot/privileges', 'get', 'listOtPrivileges'],
+      ['/ot/privileges', 'post', 'grantOtPrivilege'],
+      ['/ot/privileges/{id}', 'patch', 'updateOtPrivilege'],
+      ['/ot/cases', 'post', 'createOtCase'],
+      ['/ot/cases', 'get', 'listOtCases'],
+      ['/ot/board', 'get', 'getOtBoard'],
+      ['/ot/cases/{id}', 'get', 'getOtCase'],
+      ['/ot/cases/{id}/schedule', 'patch', 'scheduleOtCase'],
+      ['/ot/cases/{id}/postpone', 'post', 'postponeOtCase'],
+      ['/ot/cases/{id}/cancel', 'post', 'cancelOtCase'],
+      ['/ot/cases/{id}/pac', 'post', 'recordOtPac'],
+      ['/ot/cases/{id}/preop', 'post', 'saveOtPreop'],
+      ['/ot/cases/{id}/checklist/{stage}', 'post', 'completeOtChecklist'],
+      ['/ot/cases/{id}/checklist/{stage}/addenda', 'post', 'addOtChecklistAddendum'],
+      ['/ot/cases/{id}/times', 'post', 'recordOtTime'],
+      ['/ot/cases/{id}/anaesthesia', 'post', 'addOtAnaesthesiaEntries'],
+      ['/ot/cases/{id}/anaesthesia/sign', 'post', 'signOtAnaesthesia'],
+      ['/ot/cases/{id}/anaesthesia/addenda', 'post', 'addOtAnaesthesiaAddendum'],
+      ['/ot/cases/{id}/counts', 'put', 'saveOtCounts'],
+      ['/ot/cases/{id}/specimens', 'post', 'addOtSpecimen'],
+      ['/ot/cases/{id}/notes', 'post', 'addOtNote'],
+      ['/ot/cases/{id}/implants', 'post', 'addOtImplant'],
+      ['/ot/cases/{id}/implants/{implantId}/sticker', 'post', 'uploadOtImplantSticker'],
+      ['/ot/cases/{id}/consumption', 'post', 'addOtConsumption'],
+      ['/ot/cases/{id}/pacu', 'post', 'addOtPacuEntry'],
+      ['/ot/cases/{id}/pacu/discharge', 'post', 'dischargeOtPacu'],
+    ];
+    const wrong = expected.filter(([path, method, id]) => doc.paths[path]?.[method]?.operationId !== id);
+    expect(wrong).toEqual([]);
+  });
 });
