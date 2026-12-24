@@ -49,7 +49,8 @@ export function fails(res: request.Response, status: number, code: string) {
 
 export async function setUpCast(app: Express): Promise<Cast> {
   await ensureAuthSeed();
-  await prisma.$transaction((tx) => ensureDefaultSeries(tx));
+  // A fresh test branch creates every number series here (~40 doc types); allow heavy-work time.
+  await prisma.$transaction((tx) => ensureDefaultSeries(tx), { maxWait: 10_000, timeout: 30_000 });
   await prisma.setting.deleteMany({
     where: {
       OR: [
