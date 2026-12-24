@@ -47,6 +47,9 @@ export const Store = registry.register(
     isMain: z.boolean(),
     ward: WardBrief.nullable(),
     hasControlled: z.boolean(),
+    isConsignment: z
+      .boolean()
+      .openapi({ description: 'OT store holding vendor-owned (consignment) implants' }),
     isActive: z.boolean(),
     createdAt: DateTime,
   }),
@@ -67,6 +70,7 @@ export const CreateStore = registry.register(
     type: z.enum(['IP', 'WARD', 'OT', 'ICU', 'ER']),
     wardId: Uuid.optional().openapi({ description: 'Required for a WARD store (one per ward)' }),
     hasControlled: z.boolean().default(false),
+    isConsignment: z.boolean().default(false).openapi({ description: 'OT stores only: vendor-owned stock' }),
   }),
 );
 export const UpdateStore = registry.register(
@@ -75,6 +79,7 @@ export const UpdateStore = registry.register(
     .object({
       name: z.string().trim().min(2).max(100).optional(),
       hasControlled: z.boolean().optional(),
+      isConsignment: z.boolean().optional(),
       isActive: z.boolean().optional(),
     })
     .refine((v) => Object.keys(v).length > 0, { message: 'Nothing to change' }),

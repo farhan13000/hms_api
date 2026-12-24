@@ -134,6 +134,7 @@ const storeView = (s: StoreView, wards: Map<string, WardBrief>) => ({
   isMain: s.isMain,
   ward: s.wardId ? (wards.get(s.wardId) ?? { id: s.wardId, code: '-', name: '-' }) : null,
   hasControlled: s.hasControlled,
+  isConsignment: s.isConsignment,
   isActive: s.isActive,
   createdAt: s.createdAt,
 });

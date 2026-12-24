@@ -1499,6 +1499,8 @@ enum StockLedgerType {
   TRANSFER_IN
   /// given to a patient from ward floor stock
   WARD_USE
+  /// used on a patient in the OT (implant or consumable, A20)
+  OT_USE
   /// broken / spoilt controlled drug, recorded with a witness
   WASTAGE
 }
@@ -1572,6 +1574,8 @@ model StockStore {
   wardId        String?        @map("ward_id") @db.Uuid
   /// holds Schedule X / NDPS drugs (its own register)
   hasControlled Boolean        @default(false) @map("has_controlled")
+  /// OT stores (A20): stock here belongs to a vendor (consignment implants); each use is listed for the vendor bill
+  isConsignment Boolean        @default(false) @map("is_consignment")
   isActive      Boolean        @default(true) @map("is_active")
   createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -4006,4 +4010,404 @@ model ErDayCounter {
 
   @@id([day, kind])
   @@map("er_day_counters")
+}
+
+// ================================================================================================================
+// M09 operation theatre (A20): theatres, procedures and surgeon privileges; surgery cases with PAC, pre-op, the WHO
+// checklist (hard gates), anaesthesia record, counts, specimens, implants, OT consumables and recovery (PACU).
+// Patient, admission, doctor, stock and billing data are reached through those modules' services.
+// ================================================================================================================
+
+enum OtSide {
+  L
+  R
+  BILATERAL
+  NA
+}
+
+enum OtAnaesthesiaType {
+  GA
+  SA
+  EPIDURAL
+  BLOCK
+  LA
+  MAC
+}
+
+enum OtPriority {
+  ELECTIVE
+  URGENT
+  EMERGENCY
+}
+
+enum OtCaseStatus {
+  REQUESTED
+  SCHEDULED
+  PRE_OP_READY
+  IN_OT
+  PACU
+  DONE
+  POSTPONED
+  CANCELLED
+}
+
+enum OtChecklistStage {
+  SIGN_IN
+  TIME_OUT
+  SIGN_OUT
+}
+
+enum OtPacFitness {
+  FIT
+  FIT_WITH_RISK
+  UNFIT
+}
+
+enum OtAnaesthesiaKind {
+  DRUG
+  VITALS
+  AIRWAY
+  FLUID
+  BLOOD
+  LOSS
+  EVENT
+}
+
+enum OtCountKind {
+  SWAB
+  NEEDLE
+  INSTRUMENT
+  SET
+  OTHER
+}
+
+enum OtPacuDestination {
+  WARD
+  ICU
+}
+
+enum OtAddendumRecord {
+  CHECKLIST
+  ANAESTHESIA
+}
+
+/// An operating theatre: OT-1 (main), CTS-2 (cardiac), DC-3 (day care), EOT-1 (emergency).
+model OtTheatre {
+  id                String   @id @default(uuid(7)) @db.Uuid
+  code              String   @unique
+  name              String
+  /// the OT complex it belongs to (MAIN, CARDIAC, DAYCARE, EMERGENCY …); the board groups by it
+  complex           String   @default("MAIN")
+  /// takes only urgent / emergency cases while ot.keepEmergencyFree is on (spec BR-13)
+  emergencyReserved Boolean  @default(false) @map("emergency_reserved")
+  /// the OT store implants and consumables are taken from (stock_stores.id, type OT)
+  storeId           String?  @map("store_id") @db.Uuid
+  sortOrder         Int      @default(0) @map("sort_order")
+  isActive          Boolean  @default(true) @map("is_active")
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  cases             OtCase[]
+
+  @@map("ot_theatres")
+}
+
+/// A surgery the hospital does, with its default length and the fees charged for it.
+model OtProcedure {
+  id                    String        @id @default(uuid(7)) @db.Uuid
+  code                  String        @unique
+  name                  String
+  /// L / R / bilateral must be chosen (spec BR-08); off for midline procedures
+  sideRequired          Boolean       @default(true) @map("side_required")
+  defaultMinutes        Int           @default(60) @map("default_minutes")
+  /// sign-out needs at least one implant recorded
+  implantExpected       Boolean       @default(false) @map("implant_expected")
+  /// rate-list services charged at sign-out (masters_services.id); the rate comes from the stay tariff
+  surgeonServiceId      String?       @map("surgeon_service_id") @db.Uuid
+  anaesthetistServiceId String?       @map("anaesthetist_service_id") @db.Uuid
+  isActive              Boolean       @default(true) @map("is_active")
+  createdAt             DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+  privileges            OtPrivilege[]
+  cases                 OtCase[]
+
+  @@map("ot_procedures")
+}
+
+/// A surgeon (masters_doctors.id) may perform this procedure (spec BR-08).
+model OtPrivilege {
+  id          String      @id @default(uuid(7)) @db.Uuid
+  doctorId    String      @map("doctor_id") @db.Uuid
+  procedureId String      @map("procedure_id") @db.Uuid
+  procedure   OtProcedure @relation(fields: [procedureId], references: [id], onDelete: Restrict)
+  isActive    Boolean     @default(true) @map("is_active")
+  byId        String      @map("by_id") @db.Uuid
+  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([doctorId, procedureId])
+  @@map("ot_privileges")
+}
+
+/// One surgery: SX/26-27/00001 (also the OT register serial).
+model OtCase {
+  id                    String               @id @default(uuid(7)) @db.Uuid
+  caseNo                String               @unique @map("case_no")
+  patientId             String               @map("patient_id") @db.Uuid
+  admissionId           String               @map("admission_id") @db.Uuid
+  procedureId           String               @map("procedure_id") @db.Uuid
+  procedure             OtProcedure          @relation(fields: [procedureId], references: [id], onDelete: Restrict)
+  /// extra words on the procedure ("with mesh", "revision")
+  procedureDetail       String               @default("") @map("procedure_detail")
+  diagnosis             String               @default("")
+  side                  OtSide
+  surgeonId             String               @map("surgeon_id") @db.Uuid
+  assistant             String?
+  anaesthetistId        String?              @map("anaesthetist_id") @db.Uuid
+  anaesthesiaType       OtAnaesthesiaType    @map("anaesthesia_type")
+  priority              OtPriority           @default(ELECTIVE)
+  status                OtCaseStatus         @default(REQUESTED)
+  theatreId             String?              @map("theatre_id") @db.Uuid
+  theatre               OtTheatre?           @relation(fields: [theatreId], references: [id], onDelete: Restrict)
+  schedStart            DateTime?            @map("sched_start") @db.Timestamptz(3)
+  /// sched_start + expected minutes (kept for the overlap check)
+  schedEnd              DateTime?            @map("sched_end") @db.Timestamptz(3)
+  expectedMinutes       Int                  @map("expected_minutes")
+  /// what the surgeon asked for: equipment, implant, blood, position
+  requirements          String               @default("")
+  emrOrderId            String?              @map("emr_order_id") @db.Uuid
+  /// taken into the OT without PRE_OP_READY (spec BR-09): { reason, byId, at }
+  emergencyOverride     Json?                @map("emergency_override")
+  inOtAt                DateTime?            @map("in_ot_at") @db.Timestamptz(3)
+  inductionAt           DateTime?            @map("induction_at") @db.Timestamptz(3)
+  incisionAt            DateTime?            @map("incision_at") @db.Timestamptz(3)
+  closureAt             DateTime?            @map("closure_at") @db.Timestamptz(3)
+  outAt                 DateTime?            @map("out_at") @db.Timestamptz(3)
+  pacuOutAt             DateTime?            @map("pacu_out_at") @db.Timestamptz(3)
+  pacuDestination       OtPacuDestination?   @map("pacu_destination")
+  /// SBAR handover at PACU discharge: { situation, background, assessment, recommendation }
+  handover              Json?
+  pacuDischargedById    String?              @map("pacu_discharged_by_id") @db.Uuid
+  anaesthesiaSignedById String?              @map("anaesthesia_signed_by_id") @db.Uuid
+  anaesthesiaSignedAt   DateTime?            @map("anaesthesia_signed_at") @db.Timestamptz(3)
+  /// last postpone / cancel reason
+  reason                String?
+  requestedById         String               @map("requested_by_id") @db.Uuid
+  version               Int                  @default(1)
+  createdAt             DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+  pacs                  OtPac[]
+  preop                 OtPreop?
+  checklists            OtChecklist[]
+  anaesthesia           OtAnaesthesiaEntry[]
+  notes                 OtNote[]
+  counts                OtCount[]
+  specimens             OtSpecimen[]
+  implants              OtImplant[]
+  consumption           OtConsumption[]
+  pacu                  OtPacuEntry[]
+  addenda               OtAddendum[]
+
+  @@index([theatreId, schedStart])
+  @@index([surgeonId, schedStart])
+  @@index([anaesthetistId, schedStart])
+  @@index([patientId])
+  @@index([admissionId])
+  @@index([status])
+  @@map("ot_cases")
+}
+
+/// Pre-anaesthesia check; a newer one replaces the older (the latest counts).
+model OtPac {
+  id             String       @id @default(uuid(7)) @db.Uuid
+  caseId         String       @map("case_id") @db.Uuid
+  case           OtCase       @relation(fields: [caseId], references: [id], onDelete: Restrict)
+  /// ASA physical status 1-6, plus E for an emergency
+  asa            Int
+  asaEmergency   Boolean      @default(false) @map("asa_emergency")
+  /// { mallampati 1-4, mouthOpening?, neckMovement?, difficultAirway }
+  airway         Json
+  comorbidities  String[]     @default([])
+  investigations String       @default("")
+  plan           String       @default("")
+  fitness        OtPacFitness
+  validTill      DateTime     @map("valid_till") @db.Date
+  byId           String       @map("by_id") @db.Uuid
+  at             DateTime     @default(now()) @db.Timestamptz(3)
+
+  @@index([caseId, at])
+  @@map("ot_pacs")
+}
+
+/// Ward / OT pre-op checklist (one per case, kept up to date until the patient goes in).
+model OtPreop {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  caseId    String   @unique @map("case_id") @db.Uuid
+  case      OtCase   @relation(fields: [caseId], references: [id], onDelete: Restrict)
+  /// { npoSince, surgeryConsent, anaesthesiaConsent, bloodConsent (or NA), siteMarked (or NA), bloodArranged (or NA),
+  ///   investigationsReviewed, jewelleryRemoved, ... }
+  items     Json
+  complete  Boolean
+  byId      String   @map("by_id") @db.Uuid
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("ot_preops")
+}
+
+/// One WHO surgical safety checklist stage; written once (a trigger blocks UPDATE / DELETE), changes by addendum.
+model OtChecklist {
+  id            String           @id @default(uuid(7)) @db.Uuid
+  caseId        String           @map("case_id") @db.Uuid
+  case          OtCase           @relation(fields: [caseId], references: [id], onDelete: Restrict)
+  stage         OtChecklistStage
+  /// item key -> true / "NA" / value (antibioticGivenAt)
+  items         Json
+  /// [{ name, role }]
+  team          Json
+  completedById String           @map("completed_by_id") @db.Uuid
+  completedAt   DateTime         @default(now()) @map("completed_at") @db.Timestamptz(3)
+
+  @@unique([caseId, stage])
+  @@map("ot_checklists")
+}
+
+/// The anaesthesia record, entry by entry; append-only (trigger), closed by the anaesthetist's signature.
+model OtAnaesthesiaEntry {
+  id        String            @id @default(uuid(7)) @db.Uuid
+  caseId    String            @map("case_id") @db.Uuid
+  case      OtCase            @relation(fields: [caseId], references: [id], onDelete: Restrict)
+  kind      OtAnaesthesiaKind
+  at        DateTime          @db.Timestamptz(3)
+  /// DRUG { drug, dose, unit, route } · VITALS { hr, sbp, dbp, spo2, etco2, temp } · AIRWAY { device, size, grade }
+  /// FLUID / BLOOD { name, volumeMl } · LOSS { kind, volumeMl } · EVENT { event, action }
+  data      Json
+  byId      String            @map("by_id") @db.Uuid
+  createdAt DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([caseId, at])
+  @@map("ot_anaesthesia_entries")
+}
+
+model OtNote {
+  id     String   @id @default(uuid(7)) @db.Uuid
+  caseId String   @map("case_id") @db.Uuid
+  case   OtCase   @relation(fields: [caseId], references: [id], onDelete: Restrict)
+  text   String
+  byId   String   @map("by_id") @db.Uuid
+  at     DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([caseId, at])
+  @@map("ot_notes")
+}
+
+/// Swab / needle / instrument count line: start + added must equal final before sign-out (spec BR-11).
+model OtCount {
+  id        String      @id @default(uuid(7)) @db.Uuid
+  caseId    String      @map("case_id") @db.Uuid
+  case      OtCase      @relation(fields: [caseId], references: [id], onDelete: Restrict)
+  kind      OtCountKind
+  /// "Raytec swab", "Set GS-04 (cycle 2231)"
+  item      String
+  startQty  Int         @map("start_qty")
+  addedQty  Int         @default(0) @map("added_qty")
+  finalQty  Int?        @map("final_qty")
+  byId      String      @map("by_id") @db.Uuid
+  updatedAt DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([caseId, kind, item])
+  @@map("ot_counts")
+}
+
+model OtSpecimen {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  caseId         String   @map("case_id") @db.Uuid
+  case           OtCase   @relation(fields: [caseId], references: [id], onDelete: Restrict)
+  description    String
+  site           String?
+  /// for histopathology (the order itself is placed in the lab once M06 has it)
+  histopathology Boolean  @default(true)
+  labelled       Boolean  @default(true)
+  byId           String   @map("by_id") @db.Uuid
+  at             DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([caseId])
+  @@map("ot_specimens")
+}
+
+/// An implant put in a patient (spec BR-12): item + lot (batch) + serial, for billing and recall.
+model OtImplant {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  caseId         String   @map("case_id") @db.Uuid
+  case           OtCase   @relation(fields: [caseId], references: [id], onDelete: Restrict)
+  patientId      String   @map("patient_id") @db.Uuid
+  itemId         String   @map("item_id") @db.Uuid
+  batchId        String   @map("batch_id") @db.Uuid
+  lot            String
+  serial         String?
+  udi            String?
+  gtin           String?
+  /// typed in because the barcode would not scan; a second person verified it
+  manual         Boolean  @default(false)
+  verifiedById   String?  @map("verified_by_id") @db.Uuid
+  stickerFileKey String?  @map("sticker_file_key")
+  storeId        String   @map("store_id") @db.Uuid
+  consignment    Boolean  @default(false)
+  byId           String   @map("by_id") @db.Uuid
+  at             DateTime @default(now()) @db.Timestamptz(3)
+
+  @@unique([itemId, lot, serial])
+  @@index([lot, serial])
+  @@index([caseId])
+  @@index([patientId])
+  @@map("ot_implants")
+}
+
+/// Drugs and consumables used in the OT, taken FEFO from the theatre's OT store and charged.
+model OtConsumption {
+  id      String   @id @default(uuid(7)) @db.Uuid
+  caseId  String   @map("case_id") @db.Uuid
+  case    OtCase   @relation(fields: [caseId], references: [id], onDelete: Restrict)
+  storeId String   @map("store_id") @db.Uuid
+  itemId  String   @map("item_id") @db.Uuid
+  qty     Int
+  /// [{ batchId, batchNo, qty }]
+  picks   Json
+  note    String?
+  byId    String   @map("by_id") @db.Uuid
+  at      DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([caseId])
+  @@map("ot_consumption")
+}
+
+/// Recovery (PACU) observation: Aldrete score (5 items, 0-2 each) and pain (0-10).
+model OtPacuEntry {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  caseId       String   @map("case_id") @db.Uuid
+  case         OtCase   @relation(fields: [caseId], references: [id], onDelete: Restrict)
+  /// { activity, respiration, circulation, consciousness, saturation }
+  aldrete      Json
+  aldreteTotal Int      @map("aldrete_total")
+  pain         Int
+  vitals       Json?
+  note         String?
+  byId         String   @map("by_id") @db.Uuid
+  at           DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([caseId, at])
+  @@map("ot_pacu_entries")
+}
+
+/// A correction to a written checklist stage or a signed anaesthesia record (spec BR-19).
+model OtAddendum {
+  id        String            @id @default(uuid(7)) @db.Uuid
+  caseId    String            @map("case_id") @db.Uuid
+  case      OtCase            @relation(fields: [caseId], references: [id], onDelete: Restrict)
+  record    OtAddendumRecord
+  stage     OtChecklistStage?
+  text      String
+  byId      String            @map("by_id") @db.Uuid
+  createdAt DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([caseId])
+  @@map("ot_addenda")
 }

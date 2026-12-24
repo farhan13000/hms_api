@@ -62,6 +62,7 @@ const toStore = (r: StoreRow) => ({
   isMain: r.isMain,
   wardId: r.wardId,
   hasControlled: r.hasControlled,
+  isConsignment: r.isConsignment,
   isActive: r.isActive,
   createdAt: iso(r.createdAt),
 });
@@ -72,10 +73,13 @@ export type StoreInput = {
   type: Exclude<StockStoreType, 'MAIN'>;
   wardId?: string | null | undefined;
   hasControlled: boolean;
+  /** OT stores only: vendor-owned (consignment) stock */
+  isConsignment?: boolean | undefined;
 };
 export type StoreChange = {
   name?: string | undefined;
   hasControlled?: boolean | undefined;
+  isConsignment?: boolean | undefined;
   isActive?: boolean | undefined;
 };
 const storeNotFound = () => notFound('STORE_NOT_FOUND', 'Store not found.');
@@ -110,6 +114,11 @@ export async function getStore(id: string, db: Tx = prisma): Promise<StoreView> 
 /** A new ward floor-stock or satellite store (the main store is seeded). One active store per ward. */
 export async function createStore(input: StoreInput, meta: Meta) {
   const wardId = input.type === 'WARD' ? (input.wardId ?? null) : null;
+  if (input.isConsignment && input.type !== 'OT') {
+    throw unprocessable('VALIDATION_FAILED', 'Only an OT store can hold consignment stock.', [
+      { path: 'body.isConsignment', message: 'OT stores only' },
+    ]);
+  }
   if (input.type === 'WARD' && !wardId) {
     throw unprocessable('VALIDATION_FAILED', 'A ward store needs its ward.', [
       { path: 'body.wardId', message: 'Required for a ward store' },
@@ -127,6 +136,7 @@ export async function createStore(input: StoreInput, meta: Meta) {
           type: input.type,
           wardId,
           hasControlled: input.hasControlled,
+          isConsignment: input.isConsignment ?? false,
         },
       });
       await audit(tx, {
@@ -148,6 +158,11 @@ export async function updateStore(id: string, input: StoreChange, meta: Meta) {
   return prisma.$transaction(async (tx) => {
     const before = await tx.stockStore.findUnique({ where: { id } });
     if (!before) throw storeNotFound();
+    if (input.isConsignment && before.type !== 'OT') {
+      throw unprocessable('VALIDATION_FAILED', 'Only an OT store can hold consignment stock.', [
+        { path: 'body.isConsignment', message: 'OT stores only' },
+      ]);
+    }
     if (before.isMain && input.isActive === false) {
       throw conflict('MAIN_STORE', 'The main store cannot be deactivated.');
     }
@@ -156,6 +171,7 @@ export async function updateStore(id: string, input: StoreChange, meta: Meta) {
       data: {
         ...(input.name !== undefined ? { name: input.name.trim() } : {}),
         ...(input.hasControlled !== undefined ? { hasControlled: input.hasControlled } : {}),
+        ...(input.isConsignment !== undefined ? { isConsignment: input.isConsignment } : {}),
         ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
       },
     });

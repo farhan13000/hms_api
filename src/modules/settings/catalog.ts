@@ -151,9 +151,14 @@ export const SETTINGS = {
       'Rate-list service charged once per ER visit (emergency registration fee); empty or inactive = no fee. Payment never holds up treatment',
   }),
   'er.retriageMinutes': define({
-    schema: z.object({ '3': z.number().int().min(5).max(240), '4': z.number().int().min(5).max(480), '5': z.number().int().min(5).max(480) }),
+    schema: z.object({
+      '3': z.number().int().min(5).max(240),
+      '4': z.number().int().min(5).max(480),
+      '5': z.number().int().min(5).max(480),
+    }),
     default: { '3': 30, '4': 60, '5': 60 },
-    description: 'Re-triage due this many minutes after a triage, per ESI level (ESI 1–2 are with the doctor)',
+    description:
+      'Re-triage due this many minutes after a triage, per ESI level (ESI 1–2 are with the doctor)',
   }),
   'er.doctorTargetMinutes': define({
     schema: z.object({
@@ -174,7 +179,8 @@ export const SETTINGS = {
   'er.boardingAlertMinutes': define({
     schema: z.number().int().min(15).max(1440),
     default: 120,
-    description: 'An admitted patient still waiting in the ER for a bed longer than this counts as boarding too long',
+    description:
+      'An admitted patient still waiting in the ER for a bed longer than this counts as boarding too long',
   }),
   'er.preAlertMobiles': define({
     schema: z.array(z.string().regex(/^[6-9]\d{9}$/)).max(20),
@@ -194,6 +200,83 @@ export const SETTINGS = {
     schema: z.array(z.string().regex(/^[6-9]\d{9}$/)).max(20),
     default: [],
     description: 'Mobiles told when an MLC is registered (MLC officer, CMO)',
+  }),
+  'ot.pacValidDays': define({
+    schema: z.number().int().min(1).max(180),
+    default: 30,
+    description:
+      'A pre-anaesthesia check (PAC) stays valid this many days; an older one must be repeated before the OT',
+  }),
+  'ot.allowSurgeonOverlap': define({
+    schema: z.boolean(),
+    default: false,
+    description:
+      'Allow one surgeon in two theatres at overlapping times (only when an assistant operates); off = OT_SLOT_CONFLICT',
+  }),
+  'ot.keepEmergencyFree': define({
+    schema: z.boolean(),
+    default: true,
+    description: 'Theatres marked emergency-reserved take only urgent / emergency cases (spec BR-13)',
+  }),
+  'ot.timeServiceCode': define({
+    schema: z.string().max(30),
+    default: 'OT_TIME',
+    description:
+      'Rate-list service for OT time, charged per started block at sign-out (rate from the stay tariff); empty or inactive = not charged',
+  }),
+  'ot.timeBlockMinutes': define({
+    schema: z.number().int().min(15).max(240),
+    default: 30,
+    description:
+      'OT time is charged in blocks of this many minutes (in OT to out of OT, every started block)',
+  }),
+  'ot.antibioticWindowMinutes': define({
+    schema: z.number().int().min(15).max(180),
+    default: 60,
+    description:
+      'At the time-out the prophylactic antibiotic must have been given within this many minutes (or marked N/A)',
+  }),
+  'ot.pacuMinAldrete': define({
+    schema: z.number().int().min(5).max(10),
+    default: 9,
+    description: 'A patient leaves recovery (PACU) only with a latest Aldrete score of at least this',
+  }),
+  'ot.pacuMaxPain': define({
+    schema: z.number().int().min(0).max(10),
+    default: 4,
+    description: 'and a latest pain score (0–10) of at most this',
+  }),
+  'ot.familyUpdates': define({
+    schema: z.boolean(),
+    default: true,
+    description:
+      "Surgery tracker: text the patient's registered mobile when the patient goes into the OT, reaches recovery and leaves recovery",
+  }),
+  'ot.coordinatorMobiles': define({
+    schema: z.array(z.string().regex(/^[6-9]\d{9}$/)).max(20),
+    default: [],
+    description: 'Mobiles told when a case is postponed or cancelled (OT coordinator, OT manager)',
+  }),
+  'ot.inChargeMobiles': define({
+    schema: z.array(z.string().regex(/^[6-9]\d{9}$/)).max(20),
+    default: [],
+    description: 'Mobiles alerted when a closing count does not match (OT in-charge), besides the surgeon',
+  }),
+  'ot.checklistExtraItems': define({
+    schema: z.partialRecord(
+      z.enum(['SIGN_IN', 'TIME_OUT', 'SIGN_OUT']),
+      z
+        .array(
+          z.object({
+            key: z.string().regex(/^[a-z][A-Za-z0-9]{1,39}$/),
+            label: z.string().min(2).max(120),
+            allowNa: z.boolean().default(false),
+          }),
+        )
+        .max(20),
+    ),
+    default: {},
+    description: "The hospital's own WHO checklist items per stage, asked after the standard WHO items",
   }),
   'pharmacy.nearExpiryDays': define({
     schema: z.number().int().min(1).max(365),
