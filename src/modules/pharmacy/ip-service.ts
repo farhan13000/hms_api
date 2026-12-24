@@ -1626,6 +1626,114 @@ export async function recordWardUse(input: In<typeof S.WardUse>, meta: Meta) {
 }
 
 // ================================================================================================================
+// OT use (A20): implants, drugs and consumables used on a patient in the OT
+// ================================================================================================================
+
+export type OtUsePlan = {
+  store: StoreView;
+  item: StockItemView;
+  picks: { batchId: string; batchNo: string; expiry: string; qty: number; mrp: number }[];
+};
+
+/**
+ * Plans what an OT store gives for a patient (outside any transaction): a named batch (an implant's lot) or FEFO over
+ * in-date batches. 422 STORE_NOT_OT / ITEM_NOT_FOUND, 409 INSUFFICIENT_STOCK. Nothing is held: takeOtUse fails if the
+ * stock has gone meanwhile.
+ */
+export async function planOtUse(
+  input: { storeId: string; itemId: string; qty: number; batchId?: string | undefined },
+  path: string,
+): Promise<OtUsePlan> {
+  const store = await activeStore(input.storeId, path);
+  if (store.type !== 'OT') {
+    throw unprocessable('STORE_NOT_OT', `${store.name} is not an OT store.`, [{ path, message: 'Not an OT store' }]);
+  }
+  const item = (await itemsByIds([input.itemId])).get(input.itemId);
+  if (!item) throw unprocessable('ITEM_NOT_FOUND', 'Item not found.', [{ path, message: 'Not found' }]);
+  const picks = await planPicks(store.id, item, input.qty, {
+    batchId: input.batchId,
+    courseEnd: null,
+    bufferDays: 0,
+    path,
+  });
+  const batches = await batchesByIds(picks.map((p) => p.batchId));
+  return {
+    store,
+    item,
+    picks: picks.map((p) => {
+      const b = batches.get(p.batchId)!;
+      return { batchId: p.batchId, batchNo: b.batchNo, expiry: b.expiry, qty: p.qty, mrp: b.mrp };
+    }),
+  };
+}
+
+/**
+ * Takes a planned OT use out of the store (ledger OT_USE) and charges the patient, inside the caller's transaction:
+ * one charge per batch, source OT, source_ref `${refId}:${batchId}`, so a retry with the same refId charges nothing
+ * twice. Schedule X / NDPS drugs also go in the controlled register.
+ */
+export async function takeOtUse(
+  tx: Tx,
+  plan: OtUsePlan,
+  use: {
+    refType: string;
+    refId: string;
+    patientId: string;
+    admissionId: string;
+    patientName?: string | null;
+    note?: string | null;
+  },
+  meta: Meta,
+) {
+  const { store, item } = plan;
+  for (const p of plan.picks) {
+    await moveStock(
+      tx,
+      {
+        storeId: store.id,
+        batchId: p.batchId,
+        itemId: item.id,
+        qty: -p.qty,
+        type: 'OT_USE',
+        refType: use.refType,
+        refId: use.refId,
+        note: use.note ?? null,
+        onShort: () => shortStock(item, 0),
+      },
+      meta,
+    );
+    await addCharge(
+      tx,
+      {
+        patientId: use.patientId,
+        description: chargeText(item, p.batchNo, p.expiry),
+        qty: p.qty,
+        rate: rateFromMrp(p.mrp, item.gstRateBp),
+        gstRateBp: item.gstRateBp,
+        hsnSac: item.hsn,
+        sourceModule: 'OT',
+        sourceRef: `${use.refId}:${p.batchId}`,
+        admissionId: use.admissionId,
+      },
+      meta,
+    );
+  }
+  if (CONTROLLED.includes(item.schedule)) {
+    await tx.pharmacyControlledEntry.create({
+      data: {
+        refType: use.refType,
+        refId: use.refId,
+        patientId: use.patientId,
+        patientName: use.patientName ?? null,
+        ward: store.name,
+        signById: meta.actorId,
+        remarks: use.note ?? 'Used in the OT',
+      },
+    });
+  }
+}
+
+// ================================================================================================================
 // Returns from the ward (spec W6, F7)
 // ================================================================================================================
 
