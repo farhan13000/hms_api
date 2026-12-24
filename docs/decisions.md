@@ -645,3 +645,61 @@ package.manage / corporate.manage`. CASHIER: ip.view, ip.deposit. BILLING_EXECUT
   marks it arrived.
 - **Lab on the board**: tests ordered for the patient since arrival (any lab order: the ER orders as a STAT walk-in),
   pending count and critical flag (`lab.statusForEr`). No new lab order source was added.
+
+## A20 · M09 operation theatre (OT) API (24-12-2026)
+
+- **Paths** are `/api/v1/ot/...` (not `/critical-care/ot` as the spec's API table shows), like A19's `/er`.
+- **Masters**: theatres (complex, `emergencyReserved`, the OT store they draw from), procedures (side required,
+  default minutes, implant expected, surgeon-fee and anaesthetist-fee rate-list services) and privileges (one row per
+  surgeon x procedure, withdrawn / restored, never deleted). Booking with a doctor who has no active privilege is
+  403 NOT_PRIVILEGED (BR-08).
+- **A case needs an active admission**: day-care patients are admitted as day care; there is no OPD surgery.
+  Case numbers `SX/26-27/00001` come from `lib/numbering` (gapless per financial year, the house rule; the spec shows
+  `SX-26-04412`).
+- **Status** follows the spec's coarse lifecycle (REQUESTED → SCHEDULED → PRE_OP_READY → IN_OT → PACU → DONE,
+  POSTPONED / CANCELLED); the fine stage (sign-in, time-out, incision, closure, sign-out, out, PACU out) is worked out
+  from the checklist rows and the case times. PRE_OP_READY is set and taken back by the system from the latest PAC
+  (fit or fit-with-risk, still valid; `ot.pacValidDays` 30) and a complete pre-op checklist; people never set it.
+- **Slots**: theatre, surgeon and anaesthetist must not overlap (half-open intervals, back-to-back is fine). The check
+  runs inside the transaction with the theatre row locked and an advisory lock per person, so two coordinators
+  cannot book the same surgeon at once. Surgeon overlap is allowed only with `ot.allowSurgeonOverlap`. Theatres marked
+  emergency-reserved refuse elective cases while `ot.keepEmergencyFree` (BR-13).
+- **Into the OT** (the IN_OT time, or the sign-in if the time was not recorded): only PRE_OP_READY, checked again at
+  that moment; an URGENT / EMERGENCY case may go in with a reason, saved on the case as `emergencyOverride` with
+  what was missing (BR-09). The ward bed is marked away through IPD; IPD refusing does not undo the OT step (warning).
+- **WHO gates**: sign-in (wristband scan must match the UHID or IP no.; a mismatch is refused and audited as
+  `wrong_patient_blocked`) before induction; time-out before the incision time (422 TIME_OUT_PENDING); the antibiotic
+  ticked at the time-out must be within `ot.antibioticWindowMinutes` (60) or marked N/A; closure before the
+  sign-out; the sign-out only with at least one count line, every count matching, specimens labelled and an implant
+  when the procedure expects one; no OUT time without the sign-out. Each stage is written once (DB trigger) and
+  corrected by addendum. The WHO items are fixed in `ot/rules.ts`; the hospital adds its own per stage
+  (`ot.checklistExtraItems`).
+- **Count mismatch** at sign-out: 422 COUNT_MISMATCH, and the OT in-charge mobiles (`ot.inChargeMobiles`) are
+  messaged in a separate transaction so the alert survives the failed request. Masters doctors have no mobile, so the
+  surgeon sees it on the case (signOutBlockers) rather than by SMS.
+- **Anaesthesia record**: typed entries (drug, vitals, airway, fluid, blood, loss, event), append-only (trigger),
+  signed once the patient is out of the OT; after signing only addenda (409 RECORD_SIGNED). Device vitals come with
+  the gateway (D02).
+- **Implants and consumables** go through the pharmacy service (`planOtUse` / `takeOtUse`): out of the theatre's OT
+  store with ledger type OT_USE (FEFO for consumables, the scanned lot for an implant), one billing charge per batch
+  (source OT, ref `<implant or use id>:<batch id>`), Schedule X / NDPS drugs into the controlled register. Exactly
+  once: item + lot + serial is unique (409 IMPLANT_DUPLICATE), the charge ref is unique, and the routes take an
+  Idempotency-Key. A typed-in implant needs a witness (username + password, `ot.nursing`, not the same user). The
+  sticker photo is a raw-body upload like IPD documents.
+- **Consignment**: an OT store can be marked consignment (`stock_stores.is_consignment`, OT stores only); its stock
+  still arrives by GRN; implant rows carry `consignment` so the vendor bill can be made from them (M11 later).
+- **OT charges** at out-of-OT, priced on the stay tariff (`ipServiceRate`): surgeon fee and anaesthetist fee (the
+  procedure's services; the anaesthetist fee only when an anaesthetist is on the case) and OT time
+  (`ot.timeServiceCode` x started `ot.timeBlockMinutes` from in-OT to out). A missing or inactive service is skipped
+  with a warning; refs `<case>:SURGEON / :ANAESTHETIST / :OT_TIME` keep each charge single.
+- **Recovery**: Aldrete (5 items, 0–2) and pain; discharge needs the latest Aldrete ≥ `ot.pacuMinAldrete` (9) and
+  pain ≤ `ot.pacuMaxPain` (4), plus an SBAR handover. To the ward: IPD ends the absence. To the ICU: IPD ends the
+  absence and gets a STEP_UP transfer request to the chosen ICU ward (accepted / completed in IPD as usual).
+- **Family tracker**: `ot.tracker` messages to the patient's registered mobile at in-OT, recovery and ward / ICU
+  (setting `ot.familyUpdates`); postpone / cancel go to `ot.coordinatorMobiles`.
+- **Roles**: DOCTOR (surgeon) request, pre-op, checklist, nursing, notes; ANAESTHETIST pac, pre-op, checklist,
+  anaesthesia, notes, pacu (it had `ot.*` before); OT_STAFF (nurses, technicians and the coordinator: there is no
+  coordinator role) schedule, pre-op, checklist, nursing, notes, pacu; the ward NURSE view and pre-op (spec flow F:
+  the ward nurse fills the pre-op checklist); masters with ADMIN. The sign-in scan takes up to 64 characters.
+- **Not built**: CSSD set tracking, the histopathology order from a specimen, device vitals, OT reports, the surgeon
+  block calendar, checking uploaded consent documents, consignment vendor billing (see the checklist).
