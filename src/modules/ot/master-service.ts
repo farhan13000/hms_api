@@ -127,10 +127,15 @@ export async function toProcedures(rows: readonly ProcedureRow[]) {
 const oneProcedure = async (r: ProcedureRow) => (await toProcedures([r]))[0]!;
 const procedureNotFound = () => notFound('PROCEDURE_NOT_FOUND', 'Procedure not found.');
 
-async function checkServices(ids: {
+async function checkServices(input: {
   surgeonServiceId?: string | null;
   anaesthetistServiceId?: string | null;
 }) {
+  // Pick only the two service fields: callers pass the whole procedure body.
+  const ids = {
+    surgeonServiceId: input.surgeonServiceId,
+    anaesthetistServiceId: input.anaesthetistServiceId,
+  };
   const wanted = Object.entries(ids).filter((e): e is [string, string] => !!e[1]);
   if (!wanted.length) return;
   const found = await servicesForBilling(wanted.map(([, v]) => v));

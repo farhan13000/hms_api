@@ -283,6 +283,9 @@ const NURSE = [
   'pharmacy.indent.receive',
   'pharmacy.ward.use',
   'pharmacy.return.request',
+  // the ward nurse fills the pre-op checklist before the patient goes to the OT (spec M09 flow F) (A20)
+  'ot.view',
+  'ot.preop',
 ];
 
 /** Default permissions per role; "module.*" means every permission of that module. */

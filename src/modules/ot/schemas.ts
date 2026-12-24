@@ -376,11 +376,9 @@ export const CaseResult = registry.register(
   'OtCaseResult',
   z.object({
     case: Case,
-    warnings: z
-      .array(z.string())
-      .openapi({
-        description: 'Done, but something next to it was not (a charge without a rate, an IPD step)',
-      }),
+    warnings: z.array(z.string()).openapi({
+      description: 'Done, but something next to it was not (a charge without a rate, an IPD step)',
+    }),
   }),
 );
 
@@ -481,7 +479,7 @@ export const ChecklistInput = registry.register(
       .record(z.string().max(40), Answer)
       .openapi({ description: 'Every item of the stage (see checklistItems)' }),
     team: z.array(TeamMember).min(1).max(20),
-    scan: Text(40)
+    scan: Text(64)
       .optional()
       .openapi({ description: 'Sign-in: the wristband / card scan (UHID or IP number)' }),
     antibioticGivenAt: InDateTime.optional().openapi({
