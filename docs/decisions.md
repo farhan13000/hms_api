@@ -732,3 +732,41 @@ package.manage / corporate.manage`. CASHIER: ip.view, ip.deposit. BILLING_EXECUT
 - **Charges**: no separate ICU per-day charge; billing charges the ICU bed tariff from the IPD bed timeline.
 - **Roles**: DOCTOR `icu.*`; NURSE (and WARD_SISTER) view, chart, start a stay, rounds, alarms; ANAESTHETIST view.
   Family updates and transfer out are doctor-only.
+
+## A22 · M11 procurement, inventory and assets API (25-12-2026)
+
+- **Modules**: `materials` (item master for non-drug items, vendors, rate contracts, PR, RFQ, PO, GRN, invoices,
+  indents, reorder) and `assets` (biomedical register, plans, tickets, condemnation, uptime). The stock tables stay
+  owned by the stock module: materials writes stock only through stock functions (`stock/master.ts`), so items and
+  suppliers are the existing `stock_items` / `stock_suppliers`, extended (category, tracking, VED / ABC / FSN,
+  levels, price cap; vendor KYC). Drugs stay in pharmacy; the item list shows non-drug categories unless asked.
+- **Materials indents are separate from pharmacy indents** (own tables; they reuse the INDENT number series).
+  Department sub-stores are stock stores of type DEPARTMENT with a department.
+- **Numbers**: PR, RFQ, PO, ISS, AST, TKT as `PREFIX/FY/NNNNN` (short FY, like bills).
+- **Approval matrix** (setting `procurement.approvalMatrix`): value bands give the level (≤ ₹1 L L1 … above ₹50 L L4),
+  `categoryMinLevel` raises it (EQUIPMENT ≥ 2). Permissions `procurement.approve.l1..l4` give a person's level (the
+  highest held); no new role: PURCHASE_OFFICER has L1, MANAGEMENT L2–L4. A PR is valued before GST (estimate), a PO
+  including GST. The requester never approves (403 MAKER_CHECKER); too low a level is 403 APPROVAL_LIMIT.
+- **Sourcing route** per PR line: contract → CONTRACT; else by value (setting `procurement.sourcingLimits`): single
+  quote ≤ ₹25 k, RFQ ≤ ₹10 L, above TENDER (tender workflow is Later). Capital items never single quote.
+- **RFQ**: sealed until `closesAt` (quotes hidden, open refused); L1 is the lowest total among technically passed
+  quotes; another vendor needs a reason. An RFQ PO is never above the awarded rates.
+- **PO** amendments keep the old version as a revision and need approval again; a line raised from a PR moves the
+  PR's ordered quantity (never above the PR). A cancelled PO gives PR units back.
+- **GRN**: accepted units only go to stock (PURCHASE ledger); items without expiry tracking get batch `NA` /
+  `SERIAL` and expiry 2099-12-31 (the stock tables need one). Shelf life: the item's `minShelfLifePct` of the total
+  life, else `procurement.minShelfLifeMonths` × 30 days.
+- **3-way match** per line in priority NO_GRN > QTY_DIFF > RATE_DIFF > TAX_DIFF. Rate tolerance (setting
+  `procurement.matchTolerance`): per-unit difference ≤ 0.5 % AND line difference ≤ ₹100. A MATCHED invoice counts
+  as invoiced at once; an EXCEPTION blocks payment until a later GRN matches it again or someone with
+  `procurement.invoice.override` approves it with a reason (then min(qty, received − invoiced) counts as invoiced).
+  One invoice number per vendor (partial unique index, cancelled ones excluded).
+- **MSME** due date: the later of invoice date and last GRN + 15 days, or the written agreement capped at 45
+  (setting `procurement.msmeDays`); others: invoice date + PO payment terms.
+- **Vendor bank**: stored in plain text (needed to pay), shown masked; a change resets verification, is audited
+  (`bank_change`) and SMSes Finance. GSTIN status and IRN are typed in until the GST / IRN integrations.
+- **Assets**: CRITICAL / HIGH devices need a PPM plan unless on loan. Breakdown priority from criticality (P1 / P2
+  page biomed, response targets in `assets.responseMinutes`); a device reported down gets a downtime row until the
+  ticket is resolved or cancelled. PPM / calibration jobs come from `POST /assets/ppm/generate` (one open job per
+  plan; a scheduler calls it from D01); the next due date stays on the calendar from the due date. Uptime counts
+  IST days, overlapping downtime once, an open downtime to now.
