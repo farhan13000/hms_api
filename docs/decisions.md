@@ -703,3 +703,32 @@ package.manage / corporate.manage`. CASHIER: ip.view, ip.deposit. BILLING_EXECUT
   the ward nurse fills the pre-op checklist); masters with ADMIN. The sign-in scan takes up to 64 characters.
 - **Not built**: CSSD set tracking, the histopathology order from a specimen, device vitals, OT reports, the surgeon
   block calendar, checking uploaded consent documents, consignment vendor billing (see the checklist).
+
+## A21 · M09 ICU API (25-12-2026)
+
+- **Stay**: an ICU stay (`icu_stays`) starts on an active admission whose current bed is in an ICU / NICU / HDU
+  ward (IPD `currentLocation`), one open stay per admission (partial unique index). Weight, code status, phase,
+  diagnosis and APACHE II (typed in, optional) are edited with a version check (409 VERSION_CONFLICT).
+- **Manual entry first**: flowsheet values are typed in (source MANUAL). Device values from monitors / ventilators
+  will come through hms-gateway as source DEVICE; they are never edited (423 DEVICE_VALUE_READONLY), only marked as
+  an artefact with a reason, which also closes any alarm they raised. MAP is worked out from SBP + DBP when not given.
+- **Flowsheet grid**: IST hours (start at :30 UTC), the last value of the hour wins, artefacts are left out, at most
+  7 days per request. I/O is read from the nursing I/O chart, not entered twice.
+- **SOFA**: worst values of the 24 h before the score: labs from the lab cumulative view (codes in setting
+  `icu.sofaLabCodes`), max FiO₂, min MAP, lowest full GCS of an hour, ventilator in, highest pressor dose (needs the
+  weight; without it the cardiovascular part is "missing"), urine only once the stay is 24 h old. Missing parts are
+  listed and not scored; a saved snapshot keeps the trend.
+- **Alarms**: limits in setting `icu.alarmLimits` (WARNING / CRISIS); one open alarm per stay, parameter and
+  priority. SMS to `icu.nurseMobiles` (+ `icu.crisisMobiles` for CRISIS). Escalation (60 s in-charge, 3 min resident,
+  setting `icu.alarmEscalateSeconds`) is **lazy**: there are no timers (serverless-safe), so overdue alarms move up on
+  every board / alarm-list read and on `POST /icu/alarms/escalate` (for a scheduler from D01). The phone lists are
+  global for now, not per ICU unit.
+- **Bundles and goals**: items in settings (`icu.bundleItems`, `icu.goalItems`); a bundle is due on a day its device
+  is in (VAP ventilator, CLABSI central line, CAUTI urinary catheter); every item must be answered, N/A only where
+  allowed. The compliance report counts compliant checks per device day (IST days).
+- **Transfer out**: step-down / transfer need every criterion of `icu.transferCriteria` (422 TRANSFER_CRITERIA) and
+  an SBAR handover; death / LAMA need a reason. Open devices, drips and alarms are closed with the stay. A step-down
+  then asks IPD for a STEP_DOWN transfer; an IPD refusal is kept as a warning in `transferOut`, not undone.
+- **Charges**: no separate ICU per-day charge; billing charges the ICU bed tariff from the IPD bed timeline.
+- **Roles**: DOCTOR `icu.*`; NURSE (and WARD_SISTER) view, chart, start a stay, rounds, alarms; ANAESTHETIST view.
+  Family updates and transfer out are doctor-only.
