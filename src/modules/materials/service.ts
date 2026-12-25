@@ -1162,6 +1162,41 @@ export async function amendPo(id: string, input: In<typeof S.AmendPo>, meta: Met
     if (busy)
       throw conflict('LINE_HAS_RECEIPTS', `Line ${busy.lineNo} has received goods and cannot be removed.`);
 
+    // A line raised from a PR keeps the PR's ordered count right: more units only while the PR line has them left,
+    // fewer (or a dropped line) give units back; the PR reopens or closes to match.
+    const prDelta = new Map<string, number>();
+    for (const l of input.lines) {
+      const old = l.lineNo === undefined ? undefined : byNo.get(l.lineNo);
+      if (old?.prLineId) prDelta.set(old.prLineId, (prDelta.get(old.prLineId) ?? 0) + l.qty - old.qty);
+    }
+    for (const l of dropped) {
+      if (l.prLineId) prDelta.set(l.prLineId, (prDelta.get(l.prLineId) ?? 0) - l.qty);
+    }
+    for (const [prLineId, delta] of prDelta) {
+      if (!delta) continue;
+      const pl = await tx.materialsRequisitionLine.findUniqueOrThrow({ where: { id: prLineId } });
+      const done = await tx.materialsRequisitionLine.updateMany({
+        where: { id: prLineId, orderedQty: { lte: pl.qty - delta } },
+        data: { orderedQty: { increment: delta } },
+      });
+      if (!done.count) {
+        throw unprocessable(
+          'QTY_EXCEEDS_PR',
+          `Only ${pl.qty - pl.orderedQty} more units of this PR line are left to order.`,
+          [{ path: 'body.lines', message: `At most ${pl.qty - pl.orderedQty} more` }],
+        );
+      }
+    }
+    if (po.prId && prDelta.size) {
+      const left = await tx.materialsRequisitionLine.count({
+        where: { prId: po.prId, orderedQty: { lt: tx.materialsRequisitionLine.fields.qty } },
+      });
+      await tx.materialsRequisition.updateMany({
+        where: { id: po.prId, status: left ? 'CLOSED' : 'APPROVED' },
+        data: { status: left ? 'APPROVED' : 'CLOSED' },
+      });
+    }
+
     const quoteRates = po.rfqId ? await quoteRatesOf(tx, po.rfqId, po.vendorId) : null;
     const priced = await priceLines(tx, po.vendorId, input.lines, items, quoteRates);
     const before = snapshot(po);
