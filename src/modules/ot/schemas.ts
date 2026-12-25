@@ -801,13 +801,15 @@ path('post', '/ot/cases/{id}/notes', 'addOtNote', 'Intra-op note', {
   ok: [201, 'The case', Case],
   errors: W,
 });
+// implants and consumables move stock and money: the route needs an Idempotency-Key (idempotency middleware)
+const idem = z.object({ 'Idempotency-Key': z.string().min(8).max(255) });
 path(
   'post',
   '/ot/cases/{id}/implants',
   'addOtImplant',
   'Implant scan: stock out of the OT store, charged once',
   {
-    request: { ...id, ...body(ImplantInput) },
+    request: { ...id, headers: idem, ...body(ImplantInput) },
     ok: [201, 'The case', Case],
     errors: W,
   },
@@ -840,7 +842,7 @@ path(
   'addOtConsumption',
   'Drug / consumable used (FEFO from the OT store)',
   {
-    request: { ...id, ...body(ConsumptionInput) },
+    request: { ...id, headers: idem, ...body(ConsumptionInput) },
     ok: [201, 'The case', Case],
     errors: W,
   },

@@ -457,4 +457,15 @@ describe('OpenAPI', () => {
     const wrong = expected.filter(([path, method, id]) => doc.paths[path]?.[method]?.operationId !== id);
     expect(wrong).toEqual([]);
   });
+
+  it('declares the Idempotency-Key header on the OT implant and consumption routes', async () => {
+    const res = await request(app).get('/api/v1/openapi.json');
+    const paths = bodyOf<{
+      paths: Record<string, Record<string, { parameters?: { in: string; name: string; required?: boolean }[] }>>;
+    }>(res).paths;
+    for (const p of ['/ot/cases/{id}/implants', '/ot/cases/{id}/consumption']) {
+      const header = paths[p]?.post?.parameters?.find((x) => x.in === 'header' && x.name === 'Idempotency-Key');
+      expect(header?.required).toBe(true);
+    }
+  });
 });
