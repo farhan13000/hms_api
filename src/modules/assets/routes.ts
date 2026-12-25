@@ -7,6 +7,7 @@ import { Router } from 'express';
 import { type AuditRequest, auditMeta } from '../../lib/audit.js';
 import { requireAuth, requirePermission } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
+import { labelsPdf } from './pdf.js';
 import * as S from './schemas.js';
 import * as assets from './service.js';
 
@@ -18,6 +19,13 @@ const r = assetsRouter;
 const id = { params: S.IdParams };
 
 // fixed paths first, so "/assets/tickets" is not read as an asset id
+r.get('/assets/labels.pdf', ...can('assets.view'), validate({ query: S.LabelsQuery }), async (req, res) => {
+  const pdf = await labelsPdf(req.query.ids);
+  res
+    .type('application/pdf')
+    .setHeader('Content-Disposition', 'inline; filename="asset-labels.pdf"')
+    .send(pdf);
+});
 r.get('/assets/lookup', ...can('assets.ticket'), validate({ query: S.LookupQuery }), async (req, res) => {
   res.json(await assets.lookupAsset(req.query.tag));
 });

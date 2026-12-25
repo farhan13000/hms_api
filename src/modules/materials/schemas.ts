@@ -1250,6 +1250,22 @@ path('get', '/materials/pos/{id}', 'getPurchaseOrder', 'One PO with lines, versi
   ok: [200, 'The PO', Po],
   errors: [...R, 404],
 });
+registry.registerPath({
+  method: 'get',
+  path: '/materials/pos/{id}/pdf',
+  operationId: 'purchaseOrderPdf',
+  tags: ['materials'],
+  security: [{ bearerAuth: [] }],
+  summary: 'The PO as an A4 PDF (drafts and cancelled POs say so in the title)',
+  request: id,
+  responses: {
+    200: {
+      description: 'PDF',
+      content: { 'application/pdf': { schema: z.string().openapi({ type: 'string', format: 'binary' }) } },
+    },
+    ...problemResponses(401, 403, 404),
+  },
+});
 path(
   'post',
   '/materials/pos/{id}/approve',

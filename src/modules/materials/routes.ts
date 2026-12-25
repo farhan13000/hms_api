@@ -13,6 +13,7 @@ import { validate } from '../../middleware/validate.js';
 import { hasPermission } from '../auth/permissions.js';
 import * as master from '../stock/master.js';
 import { approverLevel, poBlockers } from './rules.js';
+import { poPdf } from './pdf.js';
 import * as S from './schemas.js';
 import * as mat from './service.js';
 import * as stores from './stores.js';
@@ -261,6 +262,13 @@ r.post(
     res.status(201).json(await mat.createPo(req.body, meta(req)));
   },
 );
+r.get('/materials/pos/:id/pdf', ...can('procurement.view'), validate(id), async (req, res) => {
+  const { name, pdf } = await poPdf(req.params.id);
+  res
+    .type('application/pdf')
+    .setHeader('Content-Disposition', `inline; filename="${name.replace(/[^A-Za-z0-9-]/g, '_')}.pdf"`)
+    .send(pdf);
+});
 r.get('/materials/pos/:id', ...can('procurement.view'), validate(id), async (req, res) => {
   res.json(await mat.getPo(req.params.id));
 });

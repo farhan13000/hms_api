@@ -203,6 +203,23 @@ export const AssetListQuery = z.object({
   ...Paging,
 });
 export const LookupQuery = z.object({ tag: Text(40).openapi({ description: 'The scanned QR tag' }) });
+export const LabelsQuery = z.object({
+  ids: z
+    .string()
+    .transform((v) => [
+      ...new Set(
+        v
+          .split(',')
+          .map((x) => x.trim())
+          .filter(Boolean),
+      ),
+    ])
+    .pipe(z.array(Uuid).min(1).max(60))
+    .openapi({
+      type: 'string',
+      description: 'Asset ids, comma-separated (at most 60: one A4 sheet holds 15)',
+    }),
+});
 
 export const RaiseTicket = registry.register(
   'RaiseAssetTicketRequest',
@@ -346,6 +363,22 @@ path(
     errors: [...R, 404],
   },
 );
+registry.registerPath({
+  method: 'get',
+  path: '/assets/labels.pdf',
+  operationId: 'assetLabelsPdf',
+  tags: ['assets'],
+  security: [{ bearerAuth: [] }],
+  summary: 'QR labels for assets (A4, 3 across): the QR holds only the tag',
+  request: { query: LabelsQuery },
+  responses: {
+    200: {
+      description: 'PDF',
+      content: { 'application/pdf': { schema: z.string().openapi({ type: 'string', format: 'binary' }) } },
+    },
+    ...problemResponses(400, 401, 403, 404),
+  },
+});
 path('get', '/assets/{id}', 'getAsset', 'Asset card: plans, open tickets, 12-month uptime', {
   request: id,
   ok: [200, 'The asset', Asset],
