@@ -5,9 +5,8 @@ Every ICU rule and test case from `../docs/specs/M09.md` that is in step A21 poi
 `src/lib/openapi.test.ts` ("openapi"). Quoted names are `it(...)` titles (shortened). ER was step A19, OT was A20;
 items outside A21 are "Later" and listed in PROGRESS open questions.
 
-**Run status** (25-12-2026): `rules.test.ts` + `lib/openapi.test.ts` 29/29. `icu.test.ts` (9 tests) not yet passed:
-the first run lost the Neon connection (the first test hung ~1 h 47 min, the rest failed with "network error or
-non-101 status code"; no assertion was reached). Rerun pending.
+**Run status** (25-12-2026): `rules.test.ts` + `lib/openapi.test.ts` 29/29; `icu.test.ts` 9/9 (408 s). Two
+earlier runs lost the Neon connection before any test ran. Full suite not run (see PROGRESS open questions).
 
 ## Step A21 acceptance
 
@@ -23,7 +22,7 @@ non-101 status code"; no assertion was reached). Rerun pending.
 | Threshold alerts with escalation                                                 | Done   | alarms from `icu.alarmLimits`; escalation 60 s / 3 min; icu "works out MAP… raises one alarm…"           |
 | ICU transfer out (criteria + SBAR handover; step-down asked of IPD)              | Done   | `POST …/transfer-out`; icu "needs every criterion…", "closes a stay on death…"                           |
 | Family update log                                                                | Done   | `POST …/family-updates` (texted to the registered mobile, masked in the log)                             |
-| Tests: score calculations; threshold alerts; bundle compliance report            | Done*  | rules (pass); icu (written, rerun pending)                                                               |
+| Tests: score calculations; threshold alerts; bundle compliance report            | Done   | rules 29/29; icu 9/9                                                                                     |
 | docs/checklists/M09-icu.md; "API ready for web" updated                          | Done   | this file; root PROGRESS.md at close-out                                                                 |
 | openapi.json updated                                                             | Done   | openapi test passes with the ICU paths registered                                                        |
 
