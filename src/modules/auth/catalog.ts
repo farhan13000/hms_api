@@ -198,14 +198,39 @@ export const PERMISSIONS = [
     alarm: 'Acknowledge ICU alarms',
     family: 'Write doctor-approved ICU updates for the family',
   }),
+  // A22 (spec M11): approve.l1..l4 are the approval matrix levels for PRs and POs (1 Purchase Manager,
+  // 2 Materials Manager, 3 CFO, 4 CEO); the value bands live in the setting procurement.approvalMatrix
   ...P('procurement', {
-    view: 'View procurement',
-    'indent.create': 'Raise indents',
-    'po.create': 'Create purchase orders',
-    'po.approve': 'Approve purchase orders',
+    view: 'View procurement (items, vendors, PRs, POs, invoices, indents)',
+    'item.manage': 'Manage the materials item master',
+    'vendor.manage': 'Manage vendors (KYC, GSTIN check, block)',
+    'vendor.verify': 'Verify vendor bank details',
+    'contract.manage': 'Manage rate contracts',
+    'pr.create': 'Raise purchase requisitions',
+    'approve.l1': 'Approve PRs / POs at level 1 (Purchase Manager)',
+    'approve.l2': 'Approve PRs / POs at level 2 (Materials Manager)',
+    'approve.l3': 'Approve PRs / POs at level 3 (CFO)',
+    'approve.l4': 'Approve PRs / POs at level 4 (CEO)',
+    'rfq.manage': 'Run RFQs: quotes, technical evaluation, award',
+    'po.create': 'Create, amend and send purchase orders',
     'grn.create': 'Record goods received',
+    'grn.override': 'Accept goods below the minimum shelf life',
+    'invoice.manage': 'Enter vendor invoices and approve them for payment',
+    'invoice.override': 'Approve payment of an invoice that failed the 3-way match',
+    'invoice.pay': 'Mark vendor invoices paid',
+    'indent.create': 'Raise indents and receive issues (department sub-store)',
+    'indent.approve': 'Approve department indents',
+    issue: 'Issue stock against indents (central store)',
+    consume: 'Record department consumption',
+    reports: 'View procurement reports (reorder, MSME ageing)',
   }),
-  ...P('assets', { view: 'View assets', manage: 'Manage assets', maintenance: 'Record maintenance' }),
+  ...P('assets', {
+    view: 'View assets',
+    manage: 'Manage the asset register and PPM plans',
+    maintenance: 'Attend tickets, record PPM / calibration, propose condemnation',
+    ticket: 'Report an equipment breakdown',
+    condemn: 'Approve condemnation and disposal',
+  }),
   ...P('hr', {
     view: 'View staff records',
     'employee.manage': 'Manage employees',
@@ -267,6 +292,7 @@ const DOCTOR = [
   // the intensivist (A21): every ICU action, the transfer out and family updates included
   'icu.*',
   'reports.clinical',
+  'assets.ticket',
 ];
 const NURSE = [
   'patient.view',
@@ -299,6 +325,8 @@ const NURSE = [
   // the ward nurse fills the pre-op checklist before the patient goes to the OT (spec M09 flow F) (A20)
   'ot.view',
   'ot.preop',
+  // any staff member reports a broken device from its QR tag (spec M11 F12, A22)
+  'assets.ticket',
 ];
 
 /** Default permissions per role; "module.*" means every permission of that module. */
@@ -341,6 +369,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<Exclude<RoleCode, 'ADMIN'>, string
     'stock.view',
     'procurement.indent.create',
     'pharmacy.indent.create',
+    'assets.ticket',
   ],
   // billing.ip.view + billing.ip.deposit: the cashier takes inpatient deposits (A14)
   CASHIER: [
@@ -397,8 +426,29 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<Exclude<RoleCode, 'ADMIN'>, string
     'billing.view',
     'billing.collect',
   ],
-  STORE_KEEPER: ['stock.*', 'procurement.view', 'procurement.indent.create', 'procurement.grn.create'],
-  PURCHASE_OFFICER: ['procurement.*', 'stock.view', 'assets.view'],
+  STORE_KEEPER: [
+    'stock.*',
+    'procurement.view',
+    'procurement.indent.create',
+    'procurement.grn.create',
+    'procurement.issue',
+    'procurement.consume',
+    'assets.ticket',
+  ],
+  // the purchase team approves at level 1 only; higher levels belong to MANAGEMENT (A22)
+  PURCHASE_OFFICER: [
+    'procurement.view',
+    'procurement.item.manage',
+    'procurement.vendor.manage',
+    'procurement.contract.manage',
+    'procurement.pr.create',
+    'procurement.approve.l1',
+    'procurement.rfq.manage',
+    'procurement.po.create',
+    'procurement.reports',
+    'stock.view',
+    'assets.view',
+  ],
   LAB_TECHNICIAN: [
     'patient.view',
     'lab.view',
@@ -408,9 +458,10 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<Exclude<RoleCode, 'ADMIN'>, string
     'lab.result.verify',
     'lab.critical.log',
     'lab.qc.enter',
+    'assets.ticket',
   ],
   PATHOLOGIST: ['patient.view', 'emr.view', 'lab.*'],
-  RADIOGRAPHER: ['patient.view', 'radiology.view'],
+  RADIOGRAPHER: ['patient.view', 'radiology.view', 'assets.ticket'],
   RADIOLOGIST: ['patient.view', 'emr.view', 'radiology.*'],
   ER_DOCTOR: [...DOCTOR, 'er.*', 'code.*'],
   // OT nurses, technicians and the OT coordinator (no separate coordinator role)
@@ -425,6 +476,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<Exclude<RoleCode, 'ADMIN'>, string
     'ot.pacu',
     'stock.view',
     'code.activate',
+    'assets.ticket',
   ],
   ANAESTHETIST: [
     'patient.view',
@@ -442,7 +494,15 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<Exclude<RoleCode, 'ADMIN'>, string
   ],
   HR_EXECUTIVE: ['hr.*'],
   PAYROLL_OFFICER: ['hr.view', 'payroll.view', 'payroll.run'],
-  BIOMEDICAL_ENGINEER: ['assets.*'],
+  // condemnation is proposed by biomed and approved by management (spec BR-19)
+  BIOMEDICAL_ENGINEER: [
+    'assets.view',
+    'assets.manage',
+    'assets.maintenance',
+    'assets.ticket',
+    'procurement.view',
+    'procurement.indent.create',
+  ],
   ACCOUNTS: [
     'billing.view',
     'billing.discount.approve',
@@ -463,6 +523,10 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<Exclude<RoleCode, 'ADMIN'>, string
     'payroll.view',
     'payroll.approve',
     'procurement.view',
+    'procurement.invoice.manage',
+    'procurement.invoice.pay',
+    'procurement.vendor.verify',
+    'procurement.reports',
     'admin.masters.view',
   ],
   MANAGEMENT: [
@@ -476,6 +540,14 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<Exclude<RoleCode, 'ADMIN'>, string
     'reports.*',
     'admin.audit.view',
     'admin.masters.view',
+    'procurement.view',
+    'procurement.approve.l2',
+    'procurement.approve.l3',
+    'procurement.approve.l4',
+    'procurement.invoice.override',
+    'procurement.reports',
+    'assets.view',
+    'assets.condemn',
   ],
   // emr.death.approve: the head of department approves a death certificate written by a doctor of the unit (A12)
   HOD: [
@@ -485,6 +557,10 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<Exclude<RoleCode, 'ADMIN'>, string
     'reports.view',
     'reports.clinical',
     'hr.leave.approve',
+    'procurement.view',
+    'procurement.indent.create',
+    'procurement.indent.approve',
+    'assets.ticket',
   ],
 };
 

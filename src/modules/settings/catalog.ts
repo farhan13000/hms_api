@@ -589,6 +589,101 @@ export const SETTINGS = {
     default: 45,
     description: 'Bed turnaround target: a bed cleaning longer than this is flagged on the bed board',
   }),
+  // ---- procurement & assets (A22, spec M11): amounts in paise; illustrations until the CFO signs them off ----
+  'procurement.approvalMatrix': define({
+    schema: z.object({
+      bands: z
+        .array(
+          z.object({
+            /** up to this value (paise, inclusive); null = no upper limit (the last band) */
+            upTo: z.number().int().min(1).nullable(),
+            level: z.number().int().min(1).max(4),
+            label: z.string().trim().min(2).max(60),
+          }),
+        )
+        .min(1)
+        .max(4)
+        .refine((b) => b.at(-1)?.upTo === null, 'The last band has no upper limit (upTo: null)')
+        .refine(
+          (b) => b.every((x, i) => i === 0 || (b[i - 1]!.upTo ?? Infinity) < (x.upTo ?? Infinity)),
+          'Bands go up in value',
+        ),
+      /** minimum level for any PR / PO holding an item of this category (capital equipment ...) */
+      categoryMinLevel: z.record(z.string(), z.number().int().min(1).max(4)).default({}),
+    }),
+    default: {
+      bands: [
+        { upTo: 1_00_000_00, level: 1, label: 'Purchase Manager' },
+        { upTo: 10_00_000_00, level: 2, label: 'Materials Manager' },
+        { upTo: 50_00_000_00, level: 3, label: 'CFO' },
+        { upTo: null, level: 4, label: 'CEO' },
+      ],
+      categoryMinLevel: { EQUIPMENT: 2 },
+    },
+    description:
+      'PR / PO approval matrix (spec M11): the value decides the level needed (≤ ₹1 L Purchase Manager, ≤ ₹10 L Materials Manager, ≤ ₹50 L CFO, above CEO); permissions procurement.approve.l1..l4 give the levels',
+  }),
+  'procurement.sourcingLimits': define({
+    schema: z.object({
+      singleQuoteMax: z.number().int().min(0),
+      rfqMax: z.number().int().min(0),
+      minQuotes: z.number().int().min(1).max(10),
+    }),
+    default: { singleQuoteMax: 25_000_00, rfqMax: 10_00_000_00, minQuotes: 3 },
+    description:
+      'Sourcing route of a PR line without a rate contract (paise): up to singleQuoteMax one quote, up to rfqMax an RFQ with at least minQuotes quotes, above that a tender',
+  }),
+  'procurement.matchTolerance': define({
+    schema: z.object({ ratePctBp: BasisPoints, rateCapPaise: z.number().int().min(0) }),
+    default: { ratePctBp: 50, rateCapPaise: 10_000 },
+    description:
+      '3-way match rate tolerance: an invoice rate may differ from the PO rate by at most ratePctBp (50 = 0.5%) per unit and rateCapPaise on the line; quantity and tax must match exactly',
+  }),
+  'procurement.msmeDays': define({
+    schema: z.object({
+      maxWithAgreement: z.number().int().min(1).max(365),
+      withoutAgreement: z.number().int().min(1).max(365),
+    }),
+    default: { maxWithAgreement: 45, withoutAgreement: 15 },
+    description:
+      'MSME vendor payment due (MSMED Act): the agreed days capped at maxWithAgreement, or withoutAgreement days when nothing is agreed, counted from acceptance (the later of invoice and last GRN)',
+  }),
+  'procurement.minShelfLifeMonths': define({
+    schema: z.number().int().min(0).max(60),
+    default: 6,
+    description:
+      'GRN: goods with less than this many months to expiry are refused (SHELF_LIFE_LT_MIN) unless an allowed user accepts them; an item with its own minimum % uses that when the manufacture date is given',
+  }),
+  'procurement.grnExcessPct': define({
+    schema: BasisPoints,
+    default: 0,
+    description: 'GRN: accepted quantity may pass the PO balance by this much (basis points of the line, 0 = none)',
+  }),
+  'procurement.financeMobiles': define({
+    schema: z.array(z.string().regex(/^[6-9]\d{9}$/)).max(20),
+    default: [],
+    description: 'Finance phones told when a vendor bank account is changed (spec BR-20)',
+  }),
+  'procurement.materialsMobiles': define({
+    schema: z.array(z.string().regex(/^[6-9]\d{9}$/)).max(20),
+    default: [],
+    description: 'Materials Manager / purchase phones told about urgent reorder PRs (V items below safety stock)',
+  }),
+  'assets.biomedMobiles': define({
+    schema: z.array(z.string().regex(/^[6-9]\d{9}$/)).max(20),
+    default: [],
+    description: 'Biomedical on-call phones paged for a P1 / P2 breakdown ticket',
+  }),
+  'assets.responseMinutes': define({
+    schema: z.object({
+      P1: z.number().int().min(5).max(1440),
+      P2: z.number().int().min(5).max(2880),
+      P3: z.number().int().min(5).max(10080),
+    }),
+    default: { P1: 30, P2: 120, P3: 480 },
+    description:
+      'Breakdown response targets by priority (a CRITICAL device is P1, HIGH P2, NORMAL P3; spec BR-18)',
+  }),
 } as const;
 
 export type SettingKey = keyof typeof SETTINGS;

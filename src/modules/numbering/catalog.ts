@@ -35,6 +35,13 @@ export const DOC_TYPES = {
   MLC: { prefix: 'MLC', label: 'Medico-legal case (MLC register)', padding: 5, shortFy: true },
   CODE_EVENT: { prefix: 'CB', label: 'Emergency code (blue, STEMI, stroke…)', padding: 4, shortFy: true },
   SURGERY_CASE: { prefix: 'SX', label: 'Surgery case (OT register)', padding: 5, shortFy: true },
+  // materials & assets (A22, spec M11 numbering, in the shared PREFIX/FY/NUMBER shape)
+  PURCHASE_REQ: { prefix: 'PR', label: 'Purchase requisition', padding: 5, shortFy: true },
+  RFQ: { prefix: 'RFQ', label: 'Request for quotation', padding: 4, shortFy: true },
+  PURCHASE_ORDER: { prefix: 'PO', label: 'Purchase order', padding: 5, shortFy: true },
+  MATERIAL_ISSUE: { prefix: 'ISS', label: 'Materials issue to a department store', padding: 6, shortFy: false },
+  ASSET_TAG: { prefix: 'AST', label: 'Asset tag (QR label)', padding: 5, shortFy: true },
+  MAINT_TICKET: { prefix: 'TKT', label: 'Maintenance ticket (breakdown / PPM)', padding: 5, shortFy: true },
 } as const;
 export type DocType = keyof typeof DOC_TYPES;
 export const DOC_TYPE_KEYS = Object.keys(DOC_TYPES) as [DocType, ...DocType[]];
