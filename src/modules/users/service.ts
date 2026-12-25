@@ -73,32 +73,49 @@ export async function listUsers(q: z.output<typeof ListUsersQuery>) {
 export async function createUser(input: z.output<typeof CreateUserBody>, meta: Meta) {
   const temporaryPassword = generateTemporaryPassword();
   const passwordHash = await hashPassword(temporaryPassword);
+  const user = await prisma.$transaction((tx) => insertUser(tx, input, passwordHash, meta));
+  return { user: toSummary(user), temporaryPassword };
+}
+
+async function insertUser(
+  tx: Tx,
+  input: z.output<typeof CreateUserBody>,
+  passwordHash: string,
+  meta: Meta,
+): Promise<UserRow> {
   const roles = [...new Set(input.roles)];
-  const user = await prisma.$transaction(async (tx) => {
-    await assertRolesExist(tx, roles);
-    if (await tx.authUser.findUnique({ where: { username: input.username } })) {
-      throw conflict('USERNAME_TAKEN', `The username "${input.username}" is already taken.`);
-    }
-    const created = await tx.authUser.create({
-      data: {
-        username: input.username,
-        name: input.name,
-        mobile: input.mobile ?? null,
-        passwordHash,
-        mustChangePassword: true,
-        roles: { create: roles.map((roleCode) => ({ roleCode })) },
-      },
-      include,
-    });
-    await audit(tx, {
-      ...meta,
-      action: 'create',
-      entity: 'auth_user',
-      entityId: created.id,
-      after: toSummary(created),
-    });
-    return created;
+  await assertRolesExist(tx, roles);
+  if (await tx.authUser.findUnique({ where: { username: input.username } })) {
+    throw conflict('USERNAME_TAKEN', `The username "${input.username}" is already taken.`);
+  }
+  const created = await tx.authUser.create({
+    data: {
+      username: input.username,
+      name: input.name,
+      mobile: input.mobile ?? null,
+      passwordHash,
+      mustChangePassword: true,
+      roles: { create: roles.map((roleCode) => ({ roleCode })) },
+    },
+    include,
   });
+  await audit(tx, {
+    ...meta,
+    action: 'create',
+    entity: 'auth_user',
+    entityId: created.id,
+    after: toSummary(created),
+  });
+  return created;
+}
+
+/**
+ * For HR joining (A23): the same as createUser, inside the caller's transaction, so the employee and the sign-in are
+ * made together or not at all. The temporary password is returned once.
+ */
+export async function createUserTx(tx: Tx, input: z.output<typeof CreateUserBody>, meta: Meta) {
+  const temporaryPassword = generateTemporaryPassword();
+  const user = await insertUser(tx, input, await hashPassword(temporaryPassword), meta);
   return { user: toSummary(user), temporaryPassword };
 }
 
@@ -129,25 +146,30 @@ export async function updateUser(id: string, input: z.output<typeof UpdateUserBo
 export async function setActive(id: string, isActive: boolean, meta: Meta) {
   if (!isActive && id === meta.actorId)
     throw conflict('CANNOT_DEACTIVATE_SELF', 'You cannot deactivate your own account.');
-  return prisma.$transaction(async (tx) => {
-    const before = await getUser(tx, id);
-    const after = await tx.authUser.update({ where: { id }, data: { isActive }, include });
-    if (!isActive) {
-      await tx.authSession.updateMany({
-        where: { userId: id, revokedAt: null },
-        data: { revokedAt: new Date() },
-      });
-    }
-    await audit(tx, {
-      ...meta,
-      action: isActive ? 'activate' : 'deactivate',
-      entity: 'auth_user',
-      entityId: id,
-      before: toSummary(before),
-      after: toSummary(after),
+  return prisma.$transaction((tx) => setActiveTx(tx, id, isActive, meta));
+}
+
+/** setActive inside the caller's transaction (HR exit / suspension disables the sign-in, BR-05). */
+export async function setActiveTx(tx: Tx, id: string, isActive: boolean, meta: Meta & { reason?: string }) {
+  const before = await getUser(tx, id);
+  const after = await tx.authUser.update({ where: { id }, data: { isActive }, include });
+  if (!isActive) {
+    await tx.authSession.updateMany({
+      where: { userId: id, revokedAt: null },
+      data: { revokedAt: new Date() },
     });
-    return toSummary(after);
+  }
+  await audit(tx, {
+    actorId: meta.actorId,
+    ip: meta.ip,
+    requestId: meta.requestId,
+    action: isActive ? 'activate' : 'deactivate',
+    entity: 'auth_user',
+    entityId: id,
+    before: toSummary(before),
+    after: { ...toSummary(after), ...(meta.reason ? { reason: meta.reason } : {}) },
   });
+  return toSummary(after);
 }
 
 /** New temporary password: must be changed at next sign-in; unlocks the account; signs out everywhere. */
@@ -185,25 +207,39 @@ export async function setRoles(id: string, rolesInput: string[], meta: Meta) {
     });
     if (self) throw conflict('CANNOT_REMOVE_OWN_ADMIN', 'You cannot remove the ADMIN role from yourself.');
   }
-  return prisma.$transaction(async (tx) => {
-    const before = await getUser(tx, id);
-    await assertRolesExist(tx, roles);
-    await tx.authUserRole.deleteMany({ where: { userId: id, roleCode: { notIn: roles } } });
-    await tx.authUserRole.createMany({
-      data: roles.map((roleCode) => ({ userId: id, roleCode })),
-      skipDuplicates: true,
-    });
-    const after = await getUser(tx, id);
-    await audit(tx, {
-      ...meta,
-      action: 'roles.set',
-      entity: 'auth_user',
-      entityId: id,
-      before: { roles: toSummary(before).roles },
-      after: { roles: toSummary(after).roles },
-    });
-    return toSummary(after);
+  return prisma.$transaction((tx) => setRolesTx(tx, id, roles, meta));
+}
+
+/** setRoles inside the caller's transaction (an HR role change keeps the sign-in's roles in step, BR-01). */
+export async function setRolesTx(tx: Tx, id: string, rolesInput: string[], meta: Meta) {
+  const roles = [...new Set(rolesInput)];
+  const before = await getUser(tx, id);
+  await assertRolesExist(tx, roles);
+  await tx.authUserRole.deleteMany({ where: { userId: id, roleCode: { notIn: roles } } });
+  await tx.authUserRole.createMany({
+    data: roles.map((roleCode) => ({ userId: id, roleCode })),
+    skipDuplicates: true,
   });
+  const after = await getUser(tx, id);
+  await audit(tx, {
+    ...meta,
+    action: 'roles.set',
+    entity: 'auth_user',
+    entityId: id,
+    before: { roles: toSummary(before).roles },
+    after: { roles: toSummary(after).roles },
+  });
+  return toSummary(after);
+}
+
+/** Username and active flag of several users (HR shows the linked sign-in). */
+export async function userBriefs(ids: readonly string[]) {
+  if (!ids.length) return new Map<string, { id: string; username: string; isActive: boolean }>();
+  const rows = await prisma.authUser.findMany({
+    where: { id: { in: [...new Set(ids)] } },
+    select: { id: true, username: true, isActive: true },
+  });
+  return new Map(rows.map((r) => [r.id, r]));
 }
 
 export async function listRoles() {
