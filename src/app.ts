@@ -13,6 +13,7 @@ import { authRouter } from './modules/auth/routes.js';
 import { insuranceRouter } from './modules/billing/insurance-routes.js';
 import { erRouter } from './modules/er/routes.js';
 import { icuRouter } from './modules/icu/routes.js';
+import { materialsRouter } from './modules/materials/routes.js';
 import { labRouter } from './modules/lab/routes.js';
 import { billingInpatientRouter } from './modules/billing/ip-routes.js';
 import { billingRouter } from './modules/billing/routes.js';
@@ -71,6 +72,7 @@ api.use(labRouter);
 api.use(erRouter);
 api.use(otRouter);
 api.use(icuRouter);
+api.use(materialsRouter);
 
 api.get('/openapi.json', (_req, res) => {
   res.json(buildOpenApiDocument());

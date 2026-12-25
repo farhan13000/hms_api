@@ -25,7 +25,8 @@ export function requiredLevel(value: number, categories: readonly string[], m: A
 }
 
 /** The highest level a user can approve at, from their permissions procurement.approve.l1..l4 (0 = none). */
-export const approverLevel = (held: readonly boolean[]) => held.reduce((top, has, i) => (has ? i + 1 : top), 0);
+export const approverLevel = (held: readonly boolean[]) =>
+  held.reduce((top, has, i) => (has ? i + 1 : top), 0);
 
 export type ApprovalCheck = 'OK' | 'SELF' | 'LIMIT';
 /** Maker-checker first (the requester never approves their own, TC-06), then the limit (TC-05). */
@@ -89,12 +90,17 @@ export function vendorProblems(v: Omit<VendorKyc, 'status'>, today: string): str
   else if (v.gstStatus !== 'ACTIVE') out.push(`GSTIN ${v.gstStatus.toLowerCase()} on the GST portal`);
   if (!v.pan) out.push('No PAN');
   if (!v.bankVerified) out.push('Bank account not verified');
-  for (const l of v.licences) if (l.validTo < today) out.push(`${l.kind} ${l.number} expired on ${l.validTo}`);
+  for (const l of v.licences)
+    if (l.validTo < today) out.push(`${l.kind} ${l.number} expired on ${l.validTo}`);
   return out;
 }
 export function poBlockers(v: VendorKyc, today: string): string[] {
   const status =
-    v.status === 'BLOCKED' ? ['Vendor is blocked'] : v.status === 'PENDING_KYC' ? ['Vendor KYC is pending'] : [];
+    v.status === 'BLOCKED'
+      ? ['Vendor is blocked']
+      : v.status === 'PENDING_KYC'
+        ? ['Vendor KYC is pending']
+        : [];
   return [...status, ...vendorProblems(v, today)];
 }
 

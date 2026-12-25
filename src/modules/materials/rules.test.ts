@@ -58,7 +58,9 @@ describe('sourcing route', () => {
   const limits = { singleQuoteMax: 25_000_00, rfqMax: 10 * L, minQuotes: 3 };
   it('contract first, then by value', () => {
     expect(sourcingRoute({ hasContract: true, value: 99 * L, isCapital: false }, limits)).toBe('CONTRACT');
-    expect(sourcingRoute({ hasContract: false, value: 25_000_00, isCapital: false }, limits)).toBe('SINGLE_QUOTE');
+    expect(sourcingRoute({ hasContract: false, value: 25_000_00, isCapital: false }, limits)).toBe(
+      'SINGLE_QUOTE',
+    );
     expect(sourcingRoute({ hasContract: false, value: 25_000_01, isCapital: false }, limits)).toBe('RFQ');
     expect(sourcingRoute({ hasContract: false, value: 10 * L + 1, isCapital: false }, limits)).toBe('TENDER');
     expect(sourcingRoute({ hasContract: false, value: 2 * L, isCapital: true }, limits)).toBe('TENDER');

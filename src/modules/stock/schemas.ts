@@ -54,6 +54,7 @@ export const LedgerType = z.enum([
   'WARD_USE',
   'WASTAGE',
   'OT_USE',
+  'CONSUME',
 ]);
 export const GrnStatus = z.enum(['DRAFT', 'FINAL', 'CANCELLED']);
 
