@@ -189,7 +189,15 @@ export const PERMISSIONS = [
     pacu: 'Record recovery (Aldrete, pain) and discharge from PACU',
     'master.manage': 'Manage theatres, procedures and surgeon privileges',
   }),
-  ...P('icu', { view: 'View ICU charts', 'chart.write': 'Write ICU charts' }),
+  ...P('icu', {
+    view: 'View the ICU board, stays and flowsheets',
+    'chart.write': 'Write the ICU flowsheet: values, verify / artefact, devices, infusions',
+    admit: 'Start an ICU stay for a patient in an ICU bed; weight, code status, phase',
+    transfer: 'Transfer a patient out of the ICU (criteria checklist + handover)',
+    rounds: 'ICU rounds: SOFA, daily goals and care bundles',
+    alarm: 'Acknowledge ICU alarms',
+    family: 'Write doctor-approved ICU updates for the family',
+  }),
   ...P('procurement', {
     view: 'View procurement',
     'indent.create': 'Raise indents',
@@ -256,7 +264,8 @@ const DOCTOR = [
   'ot.checklist',
   'ot.nursing',
   'ot.notes.write',
-  'icu.view',
+  // the intensivist (A21): every ICU action, the transfer out and family updates included
+  'icu.*',
   'reports.clinical',
 ];
 const NURSE = [
@@ -276,8 +285,12 @@ const NURSE = [
   'er.treat',
   'code.activate',
   'code.record',
+  // the ICU nurse (A21): flowsheet, starting a stay, rounds (bundles, goals), alarms; not the transfer out
   'icu.view',
   'icu.chart.write',
+  'icu.admit',
+  'icu.rounds',
+  'icu.alarm',
   // inpatient pharmacy (A13): see deliveries for the ward, receive them, record floor-stock use, send returns
   'pharmacy.ip.view',
   'pharmacy.indent.receive',

@@ -8,6 +8,13 @@ const BasisPoints = z.number().int().min(0).max(10000);
 type Definition<S extends z.ZodType> = { schema: S; default: z.output<S>; description: string };
 const define = <S extends z.ZodType>(d: Definition<S>) => d;
 
+/** A checklist line kept in settings (ICU bundles, goals, transfer criteria). */
+const ItemDef = z.object({
+  key: z.string().regex(/^[a-zA-Z][a-zA-Z0-9]{0,39}$/),
+  label: z.string().min(2).max(120),
+  allowNa: z.boolean().optional(),
+});
+
 /**
  * Every hospital-editable setting: its Zod schema (checked on write AND on read) and its default.
  * A setting not stored yet reads as its default. Add new keys here; other modules read them with getAppSetting().
@@ -200,6 +207,131 @@ export const SETTINGS = {
     schema: z.array(z.string().regex(/^[6-9]\d{9}$/)).max(20),
     default: [],
     description: 'Mobiles told when an MLC is registered (MLC officer, CMO)',
+  }),
+  'icu.alarmLimits': define({
+    schema: z
+      .array(
+        z.object({
+          param: z.string().max(20),
+          low: z.number().optional(),
+          high: z.number().optional(),
+          priority: z.enum(['WARNING', 'CRISIS']),
+        }),
+      )
+      .max(100),
+    default: [
+      { param: 'SPO2', low: 88, priority: 'WARNING' },
+      { param: 'SPO2', low: 80, priority: 'CRISIS' },
+      { param: 'MAP', low: 60, priority: 'WARNING' },
+      { param: 'MAP', low: 50, priority: 'CRISIS' },
+      { param: 'HR', high: 140, priority: 'WARNING' },
+      { param: 'HR', low: 40, priority: 'CRISIS' },
+      { param: 'HR', high: 180, priority: 'CRISIS' },
+      { param: 'RR', high: 35, priority: 'WARNING' },
+      { param: 'RR', low: 6, priority: 'CRISIS' },
+      { param: 'TEMP', high: 39.5, priority: 'WARNING' },
+      { param: 'SBP', high: 200, priority: 'WARNING' },
+      { param: 'GLUCOSE', low: 60, priority: 'WARNING' },
+    ],
+    description:
+      'ICU alarm limits per flowsheet parameter (spec F12; illustrations until the ICU head signs them off): a value below low / above high raises an alarm',
+  }),
+  'icu.alarmEscalateSeconds': define({
+    schema: z.object({
+      inCharge: z.number().int().min(15).max(1800),
+      resident: z.number().int().min(30).max(3600),
+    }),
+    default: { inCharge: 60, resident: 180 },
+    description:
+      'An ICU alarm not acknowledged after this many seconds goes to the in-charge nurse, then to the ICU resident (spec BR-15)',
+  }),
+  'icu.nurseMobiles': define({
+    schema: z.array(z.string().regex(/^[6-9]\d{9}$/)).max(30),
+    default: [],
+    description: 'ICU nurse phones told about every ICU alarm at once',
+  }),
+  'icu.inChargeMobiles': define({
+    schema: z.array(z.string().regex(/^[6-9]\d{9}$/)).max(20),
+    default: [],
+    description: 'ICU in-charge nurse phones (first escalation of an unacknowledged alarm)',
+  }),
+  'icu.residentMobiles': define({
+    schema: z.array(z.string().regex(/^[6-9]\d{9}$/)).max(20),
+    default: [],
+    description: 'ICU resident phones (second escalation of an unacknowledged alarm)',
+  }),
+  'icu.crisisMobiles': define({
+    schema: z.array(z.string().regex(/^[6-9]\d{9}$/)).max(30),
+    default: [],
+    description: 'Code team / central station phones paged at once for a CRISIS alarm',
+  }),
+  'icu.bundleItems': define({
+    schema: z.object({
+      VAP: z.array(ItemDef).min(1).max(20),
+      CLABSI: z.array(ItemDef).min(1).max(20),
+      CAUTI: z.array(ItemDef).min(1).max(20),
+    }),
+    default: {
+      VAP: [
+        { key: 'headElevated', label: 'Head of bed raised 30-45°' },
+        { key: 'sedationHold', label: 'Daily sedation hold (SAT) done or not suitable', allowNa: true },
+        { key: 'sbtConsidered', label: 'Spontaneous breathing trial considered', allowNa: true },
+        { key: 'oralCare', label: 'Oral care with chlorhexidine' },
+        { key: 'ulcerProphylaxis', label: 'Stress ulcer prophylaxis', allowNa: true },
+        { key: 'dvtProphylaxis', label: 'DVT prophylaxis', allowNa: true },
+        { key: 'cuffPressure', label: 'ETT cuff pressure checked' },
+      ],
+      CLABSI: [
+        { key: 'lineNeeded', label: 'Central line still needed (reviewed today)' },
+        { key: 'dressingIntact', label: 'Dressing clean, dry and intact' },
+        { key: 'hubScrubbed', label: 'Hub scrubbed before every access' },
+        { key: 'tubingChanged', label: 'Tubing changed as per policy', allowNa: true },
+      ],
+      CAUTI: [
+        { key: 'catheterNeeded', label: 'Urinary catheter still needed (reviewed today)' },
+        { key: 'closedDrainage', label: 'Closed drainage unbroken' },
+        { key: 'bagBelowBladder', label: 'Bag below the bladder, off the floor' },
+        { key: 'perinealCare', label: 'Catheter and perineal care done' },
+      ],
+    },
+    description: 'ICU care bundle items (spec BR-16); a bundle is compliant when every item is done or not applicable',
+  }),
+  'icu.goalItems': define({
+    schema: z.array(ItemDef).min(1).max(30),
+    default: [
+      { key: 'painSedation', label: 'Pain and sedation target set (RASS / CPOT)' },
+      { key: 'ventilation', label: 'Ventilation / weaning plan' },
+      { key: 'fluids', label: 'Fluid balance target' },
+      { key: 'nutrition', label: 'Nutrition plan' },
+      { key: 'mobility', label: 'Mobilisation' },
+      { key: 'lines', label: 'Lines and catheters reviewed' },
+      { key: 'prophylaxis', label: 'DVT and ulcer prophylaxis' },
+      { key: 'glucose', label: 'Glucose target' },
+      { key: 'family', label: 'Family updated' },
+    ],
+    description: 'ICU daily goals checklist used on rounds',
+  }),
+  'icu.transferCriteria': define({
+    schema: z.array(ItemDef).min(1).max(20),
+    default: [
+      { key: 'haemodynamicallyStable', label: 'Off vasopressors, haemodynamically stable' },
+      { key: 'respiratoryStable', label: 'Off the ventilator, airway safe' },
+      { key: 'noIcuMonitoring', label: 'No longer needs ICU-only monitoring or devices' },
+      { key: 'neuroStable', label: 'Neurologically stable' },
+      { key: 'receivingAccepted', label: 'Receiving ward told and ready' },
+    ],
+    description: 'Criteria checklist for a step-down / transfer out of the ICU (spec BR-17, TRANSFER_CRITERIA)',
+  }),
+  'icu.sofaLabCodes': define({
+    schema: z.object({
+      pao2: z.string().max(30),
+      platelets: z.string().max(30),
+      bilirubin: z.string().max(30),
+      creatinine: z.string().max(30),
+    }),
+    default: { pao2: 'PAO2', platelets: 'PLT', bilirubin: 'TBIL', creatinine: 'CREAT' },
+    description:
+      'Lab test codes SOFA reads (authorised results of the last 24 h): PaO₂ mmHg, platelets ×10³/µL, bilirubin mg/dL, creatinine mg/dL',
   }),
   'ot.pacValidDays': define({
     schema: z.number().int().min(1).max(180),
