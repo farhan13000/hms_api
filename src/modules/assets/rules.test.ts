@@ -67,7 +67,10 @@ describe('uptime and MTTR', () => {
     expect(r.uptimePct).toBe(80.56);
   });
   it('100% with no downtime; MTTR is the mean repair time', () => {
-    expect(uptime([], t('01T00:00'), t('02T00:00'), t('05T00:00'))).toEqual({ downMinutes: 0, uptimePct: 100 });
+    expect(uptime([], t('01T00:00'), t('02T00:00'), t('05T00:00'))).toEqual({
+      downMinutes: 0,
+      uptimePct: 100,
+    });
     expect(
       mttrMinutes([
         { reportedAt: t('01T00:00'), resolvedAt: t('01T01:00') },

@@ -5,7 +5,8 @@ export type Criticality = 'CRITICAL' | 'HIGH' | 'NORMAL';
 export type Priority = 'P1' | 'P2' | 'P3';
 
 /** A breakdown's priority comes from the device: CRITICAL → P1 (30 min response, BR-18), HIGH → P2, NORMAL → P3. */
-export const priorityOf = (c: Criticality): Priority => (c === 'CRITICAL' ? 'P1' : c === 'HIGH' ? 'P2' : 'P3');
+export const priorityOf = (c: Criticality): Priority =>
+  c === 'CRITICAL' ? 'P1' : c === 'HIGH' ? 'P2' : 'P3';
 
 /** `date` plus whole months; a day past the end of the month falls back to its last day (31-01 + 1 → 28/29-02). */
 export function addMonths(date: string, months: number): string {
