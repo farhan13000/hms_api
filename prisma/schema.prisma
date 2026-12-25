@@ -1503,6 +1503,8 @@ enum StockLedgerType {
   OT_USE
   /// broken / spoilt controlled drug, recorded with a witness
   WASTAGE
+  /// used up by a department from its sub-store (materials, A22)
+  CONSUME
 }
 
 /// MAIN: the medical store (GRN, counter sales); WARD: a ward's floor stock; IP / OT / ICU / ER: satellite stores.
@@ -1513,6 +1515,80 @@ enum StockStoreType {
   OT
   ICU
   ER
+  /// a department's sub-store for materials (lab, radiology, housekeeping ...; A22)
+  DEPARTMENT
+}
+
+/// What kind of thing an item is (spec M11 item.category); DRUG items are the pharmacy's.
+enum StockItemCategory {
+  DRUG
+  SURGICAL
+  IMPLANT
+  REAGENT
+  LINEN
+  HOUSEKEEPING
+  STATIONERY
+  ENGINEERING
+  EQUIPMENT
+}
+
+/// What a GRN must record for the item: NONE (just a count), BATCH, BATCH_EXPIRY, SERIAL (one serial per unit).
+enum StockTracking {
+  NONE
+  BATCH
+  BATCH_EXPIRY
+  SERIAL
+}
+
+/// VED: vital / essential / desirable (criticality)
+enum StockVed {
+  V
+  E
+  D
+}
+
+/// ABC: spend class
+enum StockAbc {
+  A
+  B
+  C
+}
+
+/// FSN: fast / slow / non-moving
+enum StockFsn {
+  F
+  S
+  N
+}
+
+/// The GSTIN's status as last checked on the GST portal (typed in until the portal link arrives)
+enum StockGstStatus {
+  UNVERIFIED
+  ACTIVE
+  SUSPENDED
+  CANCELLED
+}
+
+enum StockMsmeType {
+  MICRO
+  SMALL
+  MEDIUM
+}
+
+/// PENDING_KYC: new vendor, no PO yet; ACTIVE: KYC complete; BLOCKED: no new PO (GSTIN cancelled, fraud ...)
+enum StockVendorStatus {
+  PENDING_KYC
+  ACTIVE
+  BLOCKED
+}
+
+/// Why units of a GRN line were not accepted
+enum StockRejectReason {
+  SHELF_LIFE
+  DAMAGE
+  SPEC
+  TEMP
+  EXCESS
 }
 
 enum StockGrnStatus {
@@ -1522,44 +1598,90 @@ enum StockGrnStatus {
 }
 
 model StockItem {
-  id           String        @id @default(uuid(7)) @db.Uuid
-  code         String        @unique
-  name         String
-  genericName  String?       @map("generic_name")
+  id              String            @id @default(uuid(7)) @db.Uuid
+  code            String            @unique
+  name            String
+  genericName     String?           @map("generic_name")
   /// tablet, syrup, injection ...
-  form         String?
-  strength     String?
-  manufacturer String?
-  schedule     StockSchedule @default(NONE)
-  hsn          String?
-  gstRateBp    Int           @default(0) @map("gst_rate_bp")
-  packSize     Int           @default(1) @map("pack_size")
-  unit         String        @default("unit")
-  barcode      String?       @unique
-  reorderLevel Int           @default(0) @map("reorder_level")
-  isActive     Boolean       @default(true) @map("is_active")
-  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt    DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
-  batches      StockBatch[]
+  form            String?
+  strength        String?
+  manufacturer    String?
+  schedule        StockSchedule     @default(NONE)
+  hsn             String?
+  gstRateBp       Int               @default(0) @map("gst_rate_bp")
+  packSize        Int               @default(1) @map("pack_size")
+  unit            String            @default("unit")
+  barcode         String?           @unique
+  reorderLevel    Int               @default(0) @map("reorder_level")
+  isActive        Boolean           @default(true) @map("is_active")
+  // ---- materials master (A22, spec M11 item) ----
+  category        StockItemCategory @default(DRUG)
+  /// size, material, model: with name + pack it makes the item unique (duplicate check, non-drug items)
+  spec            String?
+  /// the unit bought in (box); packSize issue units make one purchase unit
+  purchaseUnit    String?           @map("purchase_unit")
+  tracking        StockTracking     @default(BATCH_EXPIRY)
+  ved             StockVed?
+  abc             StockAbc?
+  fsn             StockFsn?
+  isConsignment   Boolean           @default(false) @map("is_consignment")
+  isCapital       Boolean           @default(false) @map("is_capital")
+  isBillable      Boolean           @default(false) @map("is_billable")
+  /// NPPA ceiling per issue unit, before GST (stents, knee implants); a PO rate above it is refused
+  priceCap        BigInt?           @map("price_cap_paise")
+  /// GRN rule: at least this % of the shelf life left (needs the manufacture date); else the hospital minimum in months
+  minShelfLifePct Int?              @map("min_shelf_life_pct")
+  /// central store: reorder up to this level
+  maxLevel        Int               @default(0) @map("max_level")
+  /// V items: below this the reorder PR is urgent
+  safetyStock     Int               @default(0) @map("safety_stock")
+  leadDays        Int               @default(0) @map("lead_days")
+  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+  batches         StockBatch[]
 
+  @@index([category, name])
   @@index([name])
   @@map("stock_items")
 }
 
 model StockSupplier {
-  id            String   @id @default(uuid(7)) @db.Uuid
-  name          String
-  gstin         String?
-  drugLicenceNo String?  @map("drug_licence_no")
-  contactName   String?  @map("contact_name")
-  phone         String?
-  email         String?
-  address       String?
-  isActive      Boolean  @default(true) @map("is_active")
-  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id                String            @id @default(uuid(7)) @db.Uuid
+  name              String
+  gstin             String?
+  drugLicenceNo     String?           @map("drug_licence_no")
+  contactName       String?           @map("contact_name")
+  phone             String?
+  email             String?
+  address           String?
+  isActive          Boolean           @default(true) @map("is_active")
+  // ---- vendor KYC (A22, spec M11 vendor) ----
+  code              String?           @unique
+  pan               String?
+  gstStatus         StockGstStatus    @default(UNVERIFIED) @map("gst_status")
+  gstCheckedAt      DateTime?         @map("gst_checked_at") @db.Timestamptz(3)
+  /// Udyam registration no.; set = MSME vendor (paid within the MSMED Act limit)
+  msmeUdyam         String?           @map("msme_udyam")
+  msmeType          StockMsmeType?    @map("msme_type")
+  /// days agreed in writing with an MSME vendor (capped at the legal maximum); empty = no agreement
+  msmeAgreementDays Int?              @map("msme_agreement_days")
+  bankAccountNo     String?           @map("bank_account_no")
+  bankIfsc          String?           @map("bank_ifsc")
+  bankName          String?           @map("bank_name")
+  bankVerified      Boolean           @default(false) @map("bank_verified")
+  bankVerifiedAt    DateTime?         @map("bank_verified_at") @db.Timestamptz(3)
+  bankVerifiedById  String?           @map("bank_verified_by_id") @db.Uuid
+  /// [{ kind, number, validTo }]: drug licence, device registration, import licence
+  licences          Json              @default("[]")
+  paymentTermsDays  Int               @default(30) @map("payment_terms_days")
+  /// pharmacy suppliers from before A22 stay ACTIVE; vendors added through materials start PENDING_KYC
+  status            StockVendorStatus @default(ACTIVE)
+  blockedReason     String?           @map("blocked_reason")
+  createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@index([name])
+  @@index([gstin])
   @@map("stock_suppliers")
 }
 
@@ -1572,6 +1694,8 @@ model StockStore {
   type          StockStoreType @default(MAIN)
   /// WARD stores: the IPD ward whose floor stock this is (no foreign key across modules)
   wardId        String?        @map("ward_id") @db.Uuid
+  /// DEPARTMENT stores: the masters department it belongs to (A22)
+  departmentId  String?        @map("department_id") @db.Uuid
   /// holds Schedule X / NDPS drugs (its own register)
   hasControlled Boolean        @default(false) @map("has_controlled")
   /// OT stores (A20): stock here belongs to a vendor (consignment implants); each use is listed for the vendor bill
@@ -1651,6 +1775,10 @@ model StockGrn {
   storeId       String         @map("store_id") @db.Uuid
   invoiceNo     String         @map("invoice_no")
   invoiceDate   DateTime       @map("invoice_date") @db.Date
+  /// A22: the materials purchase order this GRN receives against (posted at once, no draft)
+  poId          String?        @map("po_id") @db.Uuid
+  /// e-invoice IRN as printed on the invoice QR (checked against the GST portal later)
+  irn           String?
   status        StockGrnStatus @default(DRAFT)
   taxable       BigInt         @default(0) @map("taxable_paise")
   gst           BigInt         @default(0) @map("gst_paise")
@@ -1668,32 +1796,43 @@ model StockGrn {
   /// a supplier invoice is entered once (cancelled GRNs do not count)
   @@unique([supplierId, invoiceNo], map: "stock_grns_supplier_invoice_key", where: raw("status <> 'CANCELLED'::\"StockGrnStatus\""))
   @@index([status, createdAt])
+  @@index([poId])
   @@map("stock_grns")
 }
 
 model StockGrnLine {
-  id        String   @id @default(uuid(7)) @db.Uuid
-  grnId     String   @map("grn_id") @db.Uuid
-  grn       StockGrn @relation(fields: [grnId], references: [id], onDelete: Cascade)
-  itemId    String   @map("item_id") @db.Uuid
-  batchNo   String   @map("batch_no")
-  expiry    DateTime @db.Date
+  id                String             @id @default(uuid(7)) @db.Uuid
+  grnId             String             @map("grn_id") @db.Uuid
+  grn               StockGrn           @relation(fields: [grnId], references: [id], onDelete: Cascade)
+  itemId            String             @map("item_id") @db.Uuid
+  batchNo           String             @map("batch_no")
+  expiry            DateTime           @db.Date
   /// units charged
-  qty       Int
+  qty               Int
   /// units given free (scheme); added to stock, not charged
-  freeQty   Int      @default(0) @map("free_qty")
+  freeQty           Int                @default(0) @map("free_qty")
   /// purchase rate per unit, before GST
-  rate      BigInt   @map("rate_paise")
+  rate              BigInt             @map("rate_paise")
   /// MRP per unit, GST included
-  mrp       BigInt   @map("mrp_paise")
-  gstRateBp Int      @map("gst_rate_bp")
+  mrp               BigInt             @map("mrp_paise")
+  gstRateBp         Int                @map("gst_rate_bp")
   /// qty x rate
-  taxable   BigInt   @map("taxable_paise")
-  gst       BigInt   @map("gst_paise")
-  amount    BigInt   @map("amount_paise")
+  taxable           BigInt             @map("taxable_paise")
+  gst               BigInt             @map("gst_paise")
+  amount            BigInt             @map("amount_paise")
   /// set at finalize
-  batchId   String?  @map("batch_id") @db.Uuid
-  sortOrder Int      @map("sort_order")
+  batchId           String?            @map("batch_id") @db.Uuid
+  sortOrder         Int                @map("sort_order")
+  // ---- PO GRN with quality check (A22): qty above is the accepted quantity ----
+  poLineId          String?            @map("po_line_id") @db.Uuid
+  receivedQty       Int?               @map("received_qty")
+  rejectedQty       Int                @default(0) @map("rejected_qty")
+  rejectReason      StockRejectReason? @map("reject_reason")
+  mfgDate           DateTime?          @map("mfg_date") @db.Date
+  serials           String[]           @default([])
+  qcNote            String?            @map("qc_note")
+  /// accepted below the minimum shelf life by someone allowed to (reason in qcNote)
+  shelfLifeOverride Boolean            @default(false) @map("shelf_life_override")
 
   @@index([grnId, sortOrder])
   @@map("stock_grn_lines")
@@ -4653,4 +4792,610 @@ model IcuFamilyUpdate {
 
   @@index([stayId, at])
   @@map("icu_family_updates")
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// materials (A22, spec M11): rate contracts, purchase requisitions, RFQ + quotes, purchase orders (versioned),
+// vendor invoices with the 3-way match, department indents and issues. Items, vendors, stores, GRNs and the
+// ledger stay in the stock module (one stock service for pharmacy and materials).
+// ---------------------------------------------------------------------------------------------------------------
+
+enum MaterialsContractStatus {
+  ACTIVE
+  CANCELLED
+}
+
+/// An agreed rate for one item from one vendor over a period; a PO for the item from that vendor never goes above it.
+model MaterialsRateContract {
+  id           String                  @id @default(uuid(7)) @db.Uuid
+  vendorId     String                  @map("vendor_id") @db.Uuid
+  itemId       String                  @map("item_id") @db.Uuid
+  /// per issue unit, before GST
+  rate         BigInt                  @map("rate_paise")
+  validFrom    DateTime                @map("valid_from") @db.Date
+  validTo      DateTime                @map("valid_to") @db.Date
+  /// minimum order quantity (issue units)
+  moq          Int                     @default(0)
+  leadDays     Int                     @default(0) @map("lead_days")
+  terms        String?
+  status       MaterialsContractStatus @default(ACTIVE)
+  cancelReason String?                 @map("cancel_reason")
+  createdById  String                  @map("created_by_id") @db.Uuid
+  createdAt    DateTime                @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime                @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([itemId, validTo])
+  @@index([vendorId])
+  @@map("materials_rate_contracts")
+}
+
+enum MaterialsPrSource {
+  MANUAL
+  AUTO_REORDER
+  PHARMACY
+  CAPITAL
+}
+
+enum MaterialsUrgency {
+  ROUTINE
+  URGENT
+}
+
+enum MaterialsPrStatus {
+  SUBMITTED
+  APPROVED
+  REJECTED
+  /// every line is on a PO (or closed)
+  CLOSED
+  CANCELLED
+}
+
+/// How a PR line will be bought (spec "Sourcing & approval rules"), worked out when the PR is raised.
+enum MaterialsRoute {
+  CONTRACT
+  SINGLE_QUOTE
+  RFQ
+  TENDER
+}
+
+/// Purchase requisition (PR/26-27/00001): what to buy and why; approved by value through the approval matrix.
+model MaterialsRequisition {
+  id             String                     @id @default(uuid(7)) @db.Uuid
+  prNo           String                     @unique @map("pr_no")
+  source         MaterialsPrSource          @default(MANUAL)
+  urgency        MaterialsUrgency           @default(ROUTINE)
+  /// the store the goods are for (central store when empty)
+  storeId        String?                    @map("store_id") @db.Uuid
+  departmentId   String?                    @map("department_id") @db.Uuid
+  justification  String?
+  status         MaterialsPrStatus          @default(SUBMITTED)
+  /// sum of the lines' estimated values
+  estValue       BigInt                     @map("est_value_paise")
+  /// approval matrix level needed (1 = Purchase Mgr ... 4 = CEO)
+  requiredLevel  Int                        @map("required_level")
+  requestedById  String                     @map("requested_by_id") @db.Uuid
+  decidedById    String?                    @map("decided_by_id") @db.Uuid
+  decidedAt      DateTime?                  @map("decided_at") @db.Timestamptz(3)
+  decisionReason String?                    @map("decision_reason")
+  createdAt      DateTime                   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime                   @updatedAt @map("updated_at") @db.Timestamptz(3)
+  lines          MaterialsRequisitionLine[]
+
+  @@index([status, createdAt])
+  @@map("materials_requisitions")
+}
+
+model MaterialsRequisitionLine {
+  id         String               @id @default(uuid(7)) @db.Uuid
+  prId       String               @map("pr_id") @db.Uuid
+  pr         MaterialsRequisition @relation(fields: [prId], references: [id], onDelete: Cascade)
+  itemId     String               @map("item_id") @db.Uuid
+  qty        Int
+  /// per issue unit, before GST: the contract rate, else the last purchase rate, else the requester's estimate
+  estRate    BigInt               @map("est_rate_paise")
+  estValue   BigInt               @map("est_value_paise")
+  route      MaterialsRoute
+  contractId String?              @map("contract_id") @db.Uuid
+  /// units already put on purchase orders
+  orderedQty Int                  @default(0) @map("ordered_qty")
+  note       String?
+  sortOrder  Int                  @map("sort_order")
+
+  @@index([prId, sortOrder])
+  @@index([itemId])
+  @@map("materials_requisition_lines")
+}
+
+enum MaterialsRfqStatus {
+  /// taking quotes; sealed until closesAt
+  OPEN
+  /// opened after the close time: the comparative statement is visible
+  OPENED
+  AWARDED
+  CANCELLED
+}
+
+/// Request for quotation (RFQ/26-27/0001). Quotes stay sealed until the close time (BR-04).
+model MaterialsRfq {
+  id              String             @id @default(uuid(7)) @db.Uuid
+  rfqNo           String             @unique @map("rfq_no")
+  title           String
+  closesAt        DateTime           @map("closes_at") @db.Timestamptz(3)
+  status          MaterialsRfqStatus @default(OPEN)
+  /// vendors invited
+  vendorIds       String[]           @map("vendor_ids") @db.Uuid
+  openedAt        DateTime?          @map("opened_at") @db.Timestamptz(3)
+  openedById      String?            @map("opened_by_id") @db.Uuid
+  awardedVendorId String?            @map("awarded_vendor_id") @db.Uuid
+  /// written reason when the award is not the L1 (lowest technically qualified) quote (BR-05)
+  deviationReason String?            @map("deviation_reason")
+  awardedById     String?            @map("awarded_by_id") @db.Uuid
+  awardedAt       DateTime?          @map("awarded_at") @db.Timestamptz(3)
+  createdById     String             @map("created_by_id") @db.Uuid
+  createdAt       DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+  lines           MaterialsRfqLine[]
+  quotes          MaterialsQuote[]
+
+  @@index([status, closesAt])
+  @@map("materials_rfqs")
+}
+
+model MaterialsRfqLine {
+  id        String       @id @default(uuid(7)) @db.Uuid
+  rfqId     String       @map("rfq_id") @db.Uuid
+  rfq       MaterialsRfq @relation(fields: [rfqId], references: [id], onDelete: Cascade)
+  itemId    String       @map("item_id") @db.Uuid
+  qty       Int
+  spec      String?
+  /// the PR line this comes from
+  prLineId  String?      @map("pr_line_id") @db.Uuid
+  sortOrder Int          @map("sort_order")
+
+  @@index([rfqId, sortOrder])
+  @@map("materials_rfq_lines")
+}
+
+enum MaterialsTechnical {
+  PENDING
+  PASS
+  FAIL
+}
+
+/// One vendor's quote for an RFQ (entered by purchase until the vendor portal arrives).
+model MaterialsQuote {
+  id            String             @id @default(uuid(7)) @db.Uuid
+  rfqId         String             @map("rfq_id") @db.Uuid
+  rfq           MaterialsRfq       @relation(fields: [rfqId], references: [id], onDelete: Cascade)
+  vendorId      String             @map("vendor_id") @db.Uuid
+  /// [{ rfqLineId, rate (paise per unit, before GST), gstRateBp, leadDays, make }]
+  lines         Json
+  /// sum of rate x qty over the RFQ lines, before GST
+  total         BigInt             @map("total_paise")
+  technical     MaterialsTechnical @default(PENDING)
+  technicalNote String?            @map("technical_note")
+  enteredById   String             @map("entered_by_id") @db.Uuid
+  submittedAt   DateTime           @default(now()) @map("submitted_at") @db.Timestamptz(3)
+
+  @@unique([rfqId, vendorId])
+  @@map("materials_quotes")
+}
+
+enum MaterialsPoType {
+  STANDARD
+  CONTRACT
+  EMERGENCY
+  CAPITAL
+}
+
+enum MaterialsPoStatus {
+  DRAFT
+  APPROVED
+  SENT
+  ACKNOWLEDGED
+  PARTIAL
+  RECEIVED
+  CLOSED
+  SHORT_CLOSED
+  CANCELLED
+}
+
+/// Purchase order (PO/26-27/00001). An amendment keeps the number, raises version and needs approval again.
+model MaterialsPo {
+  id               String                @id @default(uuid(7)) @db.Uuid
+  poNo             String                @unique @map("po_no")
+  version          Int                   @default(1)
+  vendorId         String                @map("vendor_id") @db.Uuid
+  type             MaterialsPoType       @default(STANDARD)
+  status           MaterialsPoStatus     @default(DRAFT)
+  /// deliver to this store
+  storeId          String                @map("store_id") @db.Uuid
+  prId             String?               @map("pr_id") @db.Uuid
+  rfqId            String?               @map("rfq_id") @db.Uuid
+  paymentTermsDays Int                   @map("payment_terms_days")
+  deliveryBy       DateTime?             @map("delivery_by") @db.Date
+  taxable          BigInt                @map("taxable_paise")
+  gst              BigInt                @map("gst_paise")
+  total            BigInt                @map("total_paise")
+  requiredLevel    Int                   @map("required_level")
+  note             String?
+  createdById      String                @map("created_by_id") @db.Uuid
+  approvedById     String?               @map("approved_by_id") @db.Uuid
+  approvedAt       DateTime?             @map("approved_at") @db.Timestamptz(3)
+  sentAt           DateTime?             @map("sent_at") @db.Timestamptz(3)
+  acknowledgedAt   DateTime?             @map("acknowledged_at") @db.Timestamptz(3)
+  closedAt         DateTime?             @map("closed_at") @db.Timestamptz(3)
+  cancelReason     String?               @map("cancel_reason")
+  createdAt        DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
+  lines            MaterialsPoLine[]
+  revisions        MaterialsPoRevision[]
+
+  @@index([status, createdAt])
+  @@index([vendorId])
+  @@map("materials_pos")
+}
+
+model MaterialsPoLine {
+  id          String      @id @default(uuid(7)) @db.Uuid
+  poId        String      @map("po_id") @db.Uuid
+  po          MaterialsPo @relation(fields: [poId], references: [id], onDelete: Cascade)
+  lineNo      Int         @map("line_no")
+  itemId      String      @map("item_id") @db.Uuid
+  qty         Int
+  /// per issue unit, before GST
+  rate        BigInt      @map("rate_paise")
+  gstRateBp   Int         @map("gst_rate_bp")
+  taxable     BigInt      @map("taxable_paise")
+  gst         BigInt      @map("gst_paise")
+  amount      BigInt      @map("amount_paise")
+  /// accepted on GRNs
+  receivedQty Int         @default(0) @map("received_qty")
+  /// on matched / approved vendor invoices
+  invoicedQty Int         @default(0) @map("invoiced_qty")
+  prLineId    String?     @map("pr_line_id") @db.Uuid
+  contractId  String?     @map("contract_id") @db.Uuid
+
+  @@unique([poId, lineNo])
+  @@index([itemId])
+  @@map("materials_po_lines")
+}
+
+/// The PO as it was before an amendment (old value kept for audit; spec "PO versioned").
+model MaterialsPoRevision {
+  id       String      @id @default(uuid(7)) @db.Uuid
+  poId     String      @map("po_id") @db.Uuid
+  po       MaterialsPo @relation(fields: [poId], references: [id], onDelete: Cascade)
+  version  Int
+  snapshot Json
+  reason   String
+  byId     String      @map("by_id") @db.Uuid
+  at       DateTime    @default(now()) @db.Timestamptz(3)
+
+  @@unique([poId, version])
+  @@map("materials_po_revisions")
+}
+
+enum MaterialsInvoiceStatus {
+  /// matched cleanly: ready for payment approval
+  MATCHED
+  /// a line did not match (or no GRN yet): payment blocked until resolved or overridden
+  EXCEPTION
+  APPROVED
+  PAID
+  CANCELLED
+}
+
+enum MaterialsMatchResult {
+  MATCHED
+  QTY_DIFF
+  RATE_DIFF
+  TAX_DIFF
+  NO_GRN
+}
+
+/// A vendor's invoice against a PO, checked line by line against the PO and the GRNs (3-way match).
+model MaterialsInvoice {
+  id             String                 @id @default(uuid(7)) @db.Uuid
+  vendorId       String                 @map("vendor_id") @db.Uuid
+  invoiceNo      String                 @map("invoice_no")
+  invoiceDate    DateTime               @map("invoice_date") @db.Date
+  irn            String?
+  poId           String                 @map("po_id") @db.Uuid
+  status         MaterialsInvoiceStatus
+  matchResult    MaterialsMatchResult   @map("match_result")
+  taxable        BigInt                 @map("taxable_paise")
+  gst            BigInt                 @map("gst_paise")
+  total          BigInt                 @map("total_paise")
+  dueDate        DateTime               @map("due_date") @db.Date
+  isMsme         Boolean                @default(false) @map("is_msme")
+  overrideReason String?                @map("override_reason")
+  overrideById   String?                @map("override_by_id") @db.Uuid
+  approvedById   String?                @map("approved_by_id") @db.Uuid
+  approvedAt     DateTime?              @map("approved_at") @db.Timestamptz(3)
+  paidOn         DateTime?              @map("paid_on") @db.Date
+  utr            String?
+  erpVoucher     String?                @map("erp_voucher")
+  cancelReason   String?                @map("cancel_reason")
+  createdById    String                 @map("created_by_id") @db.Uuid
+  createdAt      DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime               @updatedAt @map("updated_at") @db.Timestamptz(3)
+  lines          MaterialsInvoiceLine[]
+
+  /// a vendor's invoice number is entered once (cancelled ones do not count)
+  @@unique([vendorId, invoiceNo], map: "materials_invoices_vendor_no_key", where: raw("status <> 'CANCELLED'::\"MaterialsInvoiceStatus\""))
+  @@index([status, dueDate])
+  @@index([poId])
+  @@map("materials_invoices")
+}
+
+model MaterialsInvoiceLine {
+  id        String               @id @default(uuid(7)) @db.Uuid
+  invoiceId String               @map("invoice_id") @db.Uuid
+  invoice   MaterialsInvoice     @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  poLineId  String               @map("po_line_id") @db.Uuid
+  qty       Int
+  rate      BigInt               @map("rate_paise")
+  gstRateBp Int                  @map("gst_rate_bp")
+  taxable   BigInt               @map("taxable_paise")
+  gst       BigInt               @map("gst_paise")
+  amount    BigInt               @map("amount_paise")
+  result    MaterialsMatchResult
+  detail    String?
+  sortOrder Int                  @map("sort_order")
+
+  @@index([invoiceId, sortOrder])
+  @@index([poLineId])
+  @@map("materials_invoice_lines")
+}
+
+enum MaterialsIndentStatus {
+  RAISED
+  APPROVED
+  REJECTED
+  /// some units issued, the rest on backorder
+  PARTIAL
+  ISSUED
+  RECEIVED
+  CANCELLED
+}
+
+/// A department sub-store asks the central store for items (IND/2026-27/000001, the shared indent series).
+model MaterialsIndent {
+  id           String                @id @default(uuid(7)) @db.Uuid
+  indentNo     String                @unique @map("indent_no")
+  /// the store asking (department sub-store)
+  toStoreId    String                @map("to_store_id") @db.Uuid
+  /// the store issuing (central store)
+  fromStoreId  String                @map("from_store_id") @db.Uuid
+  urgency      MaterialsUrgency      @default(ROUTINE)
+  status       MaterialsIndentStatus @default(RAISED)
+  note         String?
+  raisedById   String                @map("raised_by_id") @db.Uuid
+  approvedById String?               @map("approved_by_id") @db.Uuid
+  approvedAt   DateTime?             @map("approved_at") @db.Timestamptz(3)
+  rejectReason String?               @map("reject_reason")
+  createdAt    DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
+  lines        MaterialsIndentLine[]
+  issues       MaterialsIssue[]
+
+  @@index([status, createdAt])
+  @@index([toStoreId])
+  @@map("materials_indents")
+}
+
+model MaterialsIndentLine {
+  id          String          @id @default(uuid(7)) @db.Uuid
+  indentId    String          @map("indent_id") @db.Uuid
+  indent      MaterialsIndent @relation(fields: [indentId], references: [id], onDelete: Cascade)
+  itemId      String          @map("item_id") @db.Uuid
+  qty         Int
+  /// set at approval (the approver may cut it)
+  approvedQty Int?            @map("approved_qty")
+  issuedQty   Int             @default(0) @map("issued_qty")
+  receivedQty Int             @default(0) @map("received_qty")
+  sortOrder   Int             @map("sort_order")
+
+  @@index([indentId, sortOrder])
+  @@map("materials_indent_lines")
+}
+
+enum MaterialsIssueStatus {
+  IN_TRANSIT
+  RECEIVED
+}
+
+/// One dispatch against an indent (ISS/2026-27/000001): out of the central store at dispatch, into the sub-store
+/// only on its receive (what did not arrive stays as a discrepancy).
+model MaterialsIssue {
+  id           String               @id @default(uuid(7)) @db.Uuid
+  issueNo      String               @unique @map("issue_no")
+  indentId     String               @map("indent_id") @db.Uuid
+  indent       MaterialsIndent      @relation(fields: [indentId], references: [id], onDelete: Restrict)
+  status       MaterialsIssueStatus @default(IN_TRANSIT)
+  issuedById   String               @map("issued_by_id") @db.Uuid
+  issuedAt     DateTime             @default(now()) @map("issued_at") @db.Timestamptz(3)
+  receivedById String?              @map("received_by_id") @db.Uuid
+  receivedAt   DateTime?            @map("received_at") @db.Timestamptz(3)
+  note         String?
+  lines        MaterialsIssueLine[]
+
+  @@index([indentId])
+  @@map("materials_issues")
+}
+
+model MaterialsIssueLine {
+  id           String         @id @default(uuid(7)) @db.Uuid
+  issueId      String         @map("issue_id") @db.Uuid
+  issue        MaterialsIssue @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  indentLineId String         @map("indent_line_id") @db.Uuid
+  itemId       String         @map("item_id") @db.Uuid
+  batchId      String         @map("batch_id") @db.Uuid
+  qty          Int
+  receivedQty  Int?           @map("received_qty")
+
+  @@index([issueId])
+  @@map("materials_issue_lines")
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// assets (A22, spec M11 biomedical): asset register, PPM / calibration plans, maintenance tickets, downtime.
+// ---------------------------------------------------------------------------------------------------------------
+
+enum AssetsCriticality {
+  CRITICAL
+  HIGH
+  NORMAL
+}
+
+enum AssetsAmcType {
+  NONE
+  AMC
+  CMC
+}
+
+enum AssetsStatus {
+  IN_SERVICE
+  DOWN
+  UNDER_REPAIR
+  /// vendor-owned demo / trial equipment (not capitalised)
+  ON_LOAN
+  CONDEMNED
+  DISPOSED
+}
+
+/// A tagged piece of equipment (AST/26-27/00001, printed as a QR label).
+model AssetsAsset {
+  id                  String            @id @default(uuid(7)) @db.Uuid
+  tag                 String            @unique
+  name                String
+  /// equipment type, e.g. VENTILATOR, MONITOR, INFUSION_PUMP
+  assetType           String            @map("asset_type")
+  itemId              String?           @map("item_id") @db.Uuid
+  grnId               String?           @map("grn_id") @db.Uuid
+  make                String?
+  model               String?
+  serialNo            String?           @unique @map("serial_no")
+  location            String?
+  departmentId        String?           @map("department_id") @db.Uuid
+  criticality         AssetsCriticality @default(NORMAL)
+  cost                BigInt?           @map("cost_paise")
+  installedOn         DateTime?         @map("installed_on") @db.Date
+  warrantyTo          DateTime?         @map("warranty_to") @db.Date
+  amcType             AssetsAmcType     @default(NONE) @map("amc_type")
+  amcVendorId         String?           @map("amc_vendor_id") @db.Uuid
+  amcTo               DateTime?         @map("amc_to") @db.Date
+  status              AssetsStatus      @default(IN_SERVICE)
+  /// ON_LOAN: the vendor lending it, and when it goes back
+  loanVendorId        String?           @map("loan_vendor_id") @db.Uuid
+  loanReturnBy        DateTime?         @map("loan_return_by") @db.Date
+  condemnReason       String?           @map("condemn_reason")
+  condemnProposedById String?           @map("condemn_proposed_by_id") @db.Uuid
+  condemnProposedAt   DateTime?         @map("condemn_proposed_at") @db.Timestamptz(3)
+  condemnApprovedById String?           @map("condemn_approved_by_id") @db.Uuid
+  condemnedAt         DateTime?         @map("condemned_at") @db.Timestamptz(3)
+  disposedAt          DateTime?         @map("disposed_at") @db.Timestamptz(3)
+  /// e-waste handler's certificate / disposal record
+  disposalRef         String?           @map("disposal_ref")
+  createdById         String            @map("created_by_id") @db.Uuid
+  createdAt           DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+  plans               AssetsPlan[]
+  tickets             AssetsTicket[]
+
+  @@index([status])
+  @@index([departmentId])
+  @@map("assets_assets")
+}
+
+enum AssetsPlanKind {
+  PPM
+  CALIBRATION
+}
+
+/// A preventive maintenance or calibration schedule: every `months`, next due on nextDue.
+model AssetsPlan {
+  id         String         @id @default(uuid(7)) @db.Uuid
+  assetId    String         @map("asset_id") @db.Uuid
+  asset      AssetsAsset    @relation(fields: [assetId], references: [id], onDelete: Restrict)
+  kind       AssetsPlanKind
+  months     Int
+  /// checklist lines to tick when the job is done
+  checklist  String[]       @default([])
+  nextDue    DateTime       @map("next_due") @db.Date
+  lastDoneOn DateTime?      @map("last_done_on") @db.Date
+  isActive   Boolean        @default(true) @map("is_active")
+  createdAt  DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([nextDue])
+  @@index([assetId])
+  @@map("assets_plans")
+}
+
+enum AssetsTicketType {
+  BREAKDOWN
+  PPM
+  CALIBRATION
+}
+
+enum AssetsPriority {
+  P1
+  P2
+  P3
+}
+
+enum AssetsTicketStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CANCELLED
+}
+
+/// A breakdown reported by anyone (from the asset's QR), or a PPM / calibration job made by the scheduler.
+model AssetsTicket {
+  id             String             @id @default(uuid(7)) @db.Uuid
+  ticketNo       String             @unique @map("ticket_no")
+  assetId        String             @map("asset_id") @db.Uuid
+  asset          AssetsAsset        @relation(fields: [assetId], references: [id], onDelete: Restrict)
+  type           AssetsTicketType
+  priority       AssetsPriority
+  status         AssetsTicketStatus @default(OPEN)
+  symptom        String?
+  planId         String?            @map("plan_id") @db.Uuid
+  dueOn          DateTime?          @map("due_on") @db.Date
+  reportedById   String             @map("reported_by_id") @db.Uuid
+  reportedAt     DateTime           @default(now()) @map("reported_at") @db.Timestamptz(3)
+  assignedToId   String?            @map("assigned_to_id") @db.Uuid
+  respondedAt    DateTime?          @map("responded_at") @db.Timestamptz(3)
+  resolvedAt     DateTime?          @map("resolved_at") @db.Timestamptz(3)
+  resolution     String?
+  standbyAssetId String?            @map("standby_asset_id") @db.Uuid
+  vendorCall     String?            @map("vendor_call")
+  parts          String?
+  /// PPM / calibration: [{ line, ok }] and the certificate
+  checklist      Json?
+  certificateNo  String?            @map("certificate_no")
+  /// the asset was taken out of service by this ticket
+  tookDown       Boolean            @default(false) @map("took_down")
+  createdAt      DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([status, priority])
+  @@index([assetId, reportedAt])
+  @@index([planId, status])
+  @@map("assets_tickets")
+}
+
+/// A period the asset was out of service (uptime / MTTR reports).
+model AssetsDowntime {
+  id       String    @id @default(uuid(7)) @db.Uuid
+  assetId  String    @map("asset_id") @db.Uuid
+  ticketId String?   @map("ticket_id") @db.Uuid
+  from     DateTime  @db.Timestamptz(3)
+  to       DateTime? @db.Timestamptz(3)
+
+  @@index([assetId, from])
+  @@map("assets_downtimes")
 }
