@@ -4411,3 +4411,246 @@ model OtAddendum {
   @@index([caseId])
   @@map("ot_addenda")
 }
+
+// =====================================================================================================================
+// ICU (A21, spec M09 ICU part: W7, W8, F11, F12). A stay starts when a patient in an ICU-type bed is taken on by the
+// ICU; values are typed in for now (source MANUAL) and come from monitors / ventilators later through hms-gateway
+// (source DEVICE, never edited, only marked as artefact).
+// =====================================================================================================================
+
+enum IcuCodeStatus {
+  FULL
+  DNR
+  LIMITED
+}
+
+enum IcuPhase {
+  ADMITTED
+  ON_SUPPORT
+  WEANING
+  STEP_DOWN_READY
+}
+
+enum IcuOutcome {
+  STEP_DOWN
+  DIED
+  TRANSFER
+  LAMA
+}
+
+enum IcuSource {
+  MANUAL
+  DEVICE
+}
+
+enum IcuDeviceKind {
+  VENTILATOR
+  CVC
+  FOLEY
+  ART_LINE
+}
+
+enum IcuBundle {
+  VAP
+  CLABSI
+  CAUTI
+}
+
+enum IcuAlarmPriority {
+  WARNING
+  CRISIS
+}
+
+/// One ICU stay of an admission (an admission can have several: out to the ward and back).
+model IcuStay {
+  id            String            @id @default(uuid(7)) @db.Uuid
+  admissionId   String            @map("admission_id") @db.Uuid
+  patientId     String            @map("patient_id") @db.Uuid
+  wardId        String            @map("ward_id") @db.Uuid
+  bedId         String?           @map("bed_id") @db.Uuid
+  admittedAt    DateTime          @default(now()) @map("admitted_at") @db.Timestamptz(3)
+  admittedById  String            @map("admitted_by_id") @db.Uuid
+  weightKg      Decimal?          @map("weight_kg") @db.Decimal(5, 2)
+  codeStatus    IcuCodeStatus     @default(FULL) @map("code_status")
+  phase         IcuPhase          @default(ADMITTED)
+  diagnosis     String            @default("")
+  /// APACHE II on admission, typed in (not calculated)
+  apache2       Int?
+  closedAt      DateTime?         @map("closed_at") @db.Timestamptz(3)
+  closedById    String?           @map("closed_by_id") @db.Uuid
+  outcome       IcuOutcome?
+  /// { criteria: {key: true}, handover: SBAR, toWardId?, transferId? }
+  transferOut   Json?             @map("transfer_out")
+  version       Int               @default(1)
+  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+  entries       IcuFlowEntry[]
+  devices       IcuDevice[]
+  infusions     IcuInfusion[]
+  bundles       IcuBundleCheck[]
+  goals         IcuDailyGoals[]
+  scores        IcuScore[]
+  alarms        IcuAlarm[]
+  familyUpdates IcuFamilyUpdate[]
+
+  @@unique([admissionId], map: "icu_stays_admission_open_key", where: raw("closed_at IS NULL"))
+  @@index([wardId, closedAt])
+  @@index([patientId, admittedAt])
+  @@map("icu_stays")
+}
+
+/// One value of the flowsheet (vitals, ventilator, neuro). Device values are never edited.
+model IcuFlowEntry {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  stayId         String    @map("stay_id") @db.Uuid
+  stay           IcuStay   @relation(fields: [stayId], references: [id], onDelete: Restrict)
+  at             DateTime  @db.Timestamptz(3)
+  /// HR, SBP, DBP, MAP, SPO2, FIO2, GCS_E … (rules.ts PARAMS)
+  param          String
+  valueNum       Decimal?  @map("value_num") @db.Decimal(10, 3)
+  valueText      String?   @map("value_text")
+  source         IcuSource @default(MANUAL)
+  enteredById    String?   @map("entered_by_id") @db.Uuid
+  enteredAt      DateTime  @default(now()) @map("entered_at") @db.Timestamptz(3)
+  verifiedById   String?   @map("verified_by_id") @db.Uuid
+  verifiedAt     DateTime? @map("verified_at") @db.Timestamptz(3)
+  artefact       Boolean   @default(false)
+  artefactReason String?   @map("artefact_reason")
+  artefactById   String?   @map("artefact_by_id") @db.Uuid
+
+  @@index([stayId, at])
+  @@map("icu_flow_entries")
+}
+
+/// Ventilator, central line, urinary catheter, arterial line: in / out times give the device days.
+model IcuDevice {
+  id           String        @id @default(uuid(7)) @db.Uuid
+  stayId       String        @map("stay_id") @db.Uuid
+  stay         IcuStay       @relation(fields: [stayId], references: [id], onDelete: Restrict)
+  kind         IcuDeviceKind
+  site         String        @default("")
+  insertedAt   DateTime      @map("inserted_at") @db.Timestamptz(3)
+  insertedById String        @map("inserted_by_id") @db.Uuid
+  removedAt    DateTime?     @map("removed_at") @db.Timestamptz(3)
+  removedById  String?       @map("removed_by_id") @db.Uuid
+
+  @@index([stayId, kind])
+  @@map("icu_devices")
+}
+
+/// A running drip; the dose (mcg/kg/min) is worked out from the rate, the concentration and the stay weight.
+model IcuInfusion {
+  id                    String            @id @default(uuid(7)) @db.Uuid
+  stayId                String            @map("stay_id") @db.Uuid
+  stay                  IcuStay           @relation(fields: [stayId], references: [id], onDelete: Restrict)
+  drug                  String
+  concentrationMcgPerMl Decimal           @map("concentration_mcg_per_ml") @db.Decimal(10, 3)
+  startedAt             DateTime          @map("started_at") @db.Timestamptz(3)
+  byId                  String            @map("by_id") @db.Uuid
+  stoppedAt             DateTime?         @map("stopped_at") @db.Timestamptz(3)
+  stoppedById           String?           @map("stopped_by_id") @db.Uuid
+  rates                 IcuInfusionRate[]
+
+  @@index([stayId, startedAt])
+  @@map("icu_infusions")
+}
+
+model IcuInfusionRate {
+  id         String      @id @default(uuid(7)) @db.Uuid
+  infusionId String      @map("infusion_id") @db.Uuid
+  infusion   IcuInfusion @relation(fields: [infusionId], references: [id], onDelete: Restrict)
+  at         DateTime    @db.Timestamptz(3)
+  rateMlH    Decimal     @map("rate_ml_h") @db.Decimal(8, 2)
+  byId       String      @map("by_id") @db.Uuid
+
+  @@index([infusionId, at])
+  @@map("icu_infusion_rates")
+}
+
+/// One care bundle per stay, day and bundle (VAP / CLABSI / CAUTI); compliant = every item done (BR-16).
+model IcuBundleCheck {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  stayId    String    @map("stay_id") @db.Uuid
+  stay      IcuStay   @relation(fields: [stayId], references: [id], onDelete: Restrict)
+  date      DateTime  @db.Date
+  bundle    IcuBundle
+  /// { key: true | false | "NA" }
+  items     Json
+  compliant Boolean
+  byId      String    @map("by_id") @db.Uuid
+  at        DateTime  @default(now()) @db.Timestamptz(3)
+
+  @@unique([stayId, date, bundle])
+  @@index([date, bundle])
+  @@map("icu_bundle_checks")
+}
+
+/// The rounds checklist of one day.
+model IcuDailyGoals {
+  id      String   @id @default(uuid(7)) @db.Uuid
+  stayId  String   @map("stay_id") @db.Uuid
+  stay    IcuStay  @relation(fields: [stayId], references: [id], onDelete: Restrict)
+  date    DateTime @db.Date
+  /// { key: true | false }
+  goals   Json
+  targets String   @default("")
+  byId    String   @map("by_id") @db.Uuid
+  at      DateTime @default(now()) @db.Timestamptz(3)
+
+  @@unique([stayId, date])
+  @@map("icu_daily_goals")
+}
+
+/// A saved score (SOFA once a day): parts and what was missing when it was worked out.
+model IcuScore {
+  id      String   @id @default(uuid(7)) @db.Uuid
+  stayId  String   @map("stay_id") @db.Uuid
+  stay    IcuStay  @relation(fields: [stayId], references: [id], onDelete: Restrict)
+  kind    String
+  at      DateTime @default(now()) @db.Timestamptz(3)
+  total   Int
+  parts   Json
+  missing String[] @default([])
+  byId    String   @map("by_id") @db.Uuid
+
+  @@index([stayId, kind, at])
+  @@map("icu_scores")
+}
+
+/// A value outside the alarm limits. Escalation: level 0 the ICU nurse, 1 the in-charge, 2 the resident (BR-15).
+model IcuAlarm {
+  id          String           @id @default(uuid(7)) @db.Uuid
+  stayId      String           @map("stay_id") @db.Uuid
+  stay        IcuStay          @relation(fields: [stayId], references: [id], onDelete: Restrict)
+  entryId     String?          @map("entry_id") @db.Uuid
+  param       String
+  value       Decimal          @db.Decimal(10, 3)
+  limitValue  Decimal          @map("limit_value") @db.Decimal(10, 3)
+  /// LOW or HIGH
+  direction   String
+  priority    IcuAlarmPriority
+  raisedAt    DateTime         @default(now()) @map("raised_at") @db.Timestamptz(3)
+  level       Int              @default(0)
+  escalatedAt DateTime?        @map("escalated_at") @db.Timestamptz(3)
+  ackedAt     DateTime?        @map("acked_at") @db.Timestamptz(3)
+  ackedById   String?          @map("acked_by_id") @db.Uuid
+  ackNote     String?          @map("ack_note")
+
+  @@index([ackedAt, raisedAt])
+  @@index([stayId, raisedAt])
+  @@map("icu_alarms")
+}
+
+/// A doctor-written update for the family (BR-18); sentTo is the registered mobile when it was sent.
+model IcuFamilyUpdate {
+  id     String   @id @default(uuid(7)) @db.Uuid
+  stayId String   @map("stay_id") @db.Uuid
+  stay   IcuStay  @relation(fields: [stayId], references: [id], onDelete: Restrict)
+  text   String
+  sentTo String?  @map("sent_to")
+  byId   String   @map("by_id") @db.Uuid
+  at     DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([stayId, at])
+  @@map("icu_family_updates")
+}
