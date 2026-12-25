@@ -37,6 +37,7 @@ import {
 import { doctorBriefs, doctorForEmr, servicesByCode, servicesForBilling } from '../masters/service.js';
 import { currentPatientBriefs, patientsForLab } from '../patient/service.js';
 import { planOtUse, takeOtUse } from '../pharmacy/ip-service.js';
+import { assertClinicallyActive } from '../hr/service.js';
 import { getAppSetting } from '../settings/service.js';
 import { batchByNo, itemByCode, itemsByIds } from '../stock/service.js';
 import { userNames } from '../users/service.js';
@@ -514,6 +515,8 @@ export async function createCase(input: In<typeof S.CreateCase>, meta: Meta) {
     ]);
   }
   const surgeon = await activeDoctor(input.surgeonId, 'body.surgeonId');
+  // HR (A23, M10 BR-03): a lapsed registration / suspension stops booking, whatever the OT privilege says
+  await assertClinicallyActive({ doctorId: surgeon.id });
   if (!(await isPrivileged(surgeon.id, procedure.id))) {
     throw forbidden('NOT_PRIVILEGED', `${surgeon.name} has no privilege for ${procedure.name}.`);
   }

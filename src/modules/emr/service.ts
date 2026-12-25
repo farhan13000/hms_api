@@ -9,6 +9,7 @@ import { next } from '../../lib/numbering.js';
 import { prisma, type Tx } from '../../lib/prisma.js';
 import { dbDateToString, stringToDbDate } from '../../lib/time.js';
 import { doctorForEmr } from '../masters/service.js';
+import { assertClinicallyActive } from '../hr/service.js';
 import { getVisit, listVisits } from '../opd/service.js';
 import { activeAlerts } from '../patient/service.js';
 import { getAppSetting } from '../settings/service.js';
@@ -415,6 +416,8 @@ async function getRxOfVisit(visitId: string) {
 export async function signPrescription(visitId: string, actor: Actor, meta: Meta) {
   const visit = await visitFor(visitId, true);
   await requireSigner(visit, actor);
+  // HR (A23, M10 BR-03): a doctor whose registration has lapsed / who is suspended cannot sign a prescription
+  await assertClinicallyActive({ userId: actor.id });
   const signed = await prisma.$transaction(async (tx) => {
     const before = await lockRx(tx, visitId);
     if (!before) throw notFound('RX_NOT_FOUND', 'Save the prescription before signing it.');
