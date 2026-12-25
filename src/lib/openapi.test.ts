@@ -461,11 +461,84 @@ describe('OpenAPI', () => {
   it('declares the Idempotency-Key header on the OT implant and consumption routes', async () => {
     const res = await request(app).get('/api/v1/openapi.json');
     const paths = bodyOf<{
-      paths: Record<string, Record<string, { parameters?: { in: string; name: string; required?: boolean }[] }>>;
+      paths: Record<
+        string,
+        Record<string, { parameters?: { in: string; name: string; required?: boolean }[] }>
+      >;
     }>(res).paths;
     for (const p of ['/ot/cases/{id}/implants', '/ot/cases/{id}/consumption']) {
-      const header = paths[p]?.post?.parameters?.find((x) => x.in === 'header' && x.name === 'Idempotency-Key');
+      const header = paths[p]?.post?.parameters?.find(
+        (x) => x.in === 'header' && x.name === 'Idempotency-Key',
+      );
       expect(header?.required).toBe(true);
+    }
+  });
+
+  it('lists the A23 HR core endpoints', async () => {
+    const doc = bodyOf<Doc>(await request(app).get('/api/v1/openapi.json'));
+    const expected: [string, string, string][] = [
+      ['/hr/employees', 'get', 'listHrEmployees'],
+      ['/hr/employees', 'post', 'createHrEmployee'],
+      ['/hr/employees/{id}', 'get', 'getHrEmployee'],
+      ['/hr/employees/{id}', 'patch', 'updateHrEmployee'],
+      ['/hr/employees/{id}/onboarding/{key}', 'post', 'setHrOnboardingItem'],
+      ['/hr/employees/{id}/join', 'post', 'joinHrEmployee'],
+      ['/hr/employees/{id}/events', 'post', 'addHrEmployeeEvent'],
+      ['/hr/employees/{id}/suspend', 'post', 'suspendHrEmployee'],
+      ['/hr/employees/{id}/reinstate', 'post', 'reinstateHrEmployee'],
+      ['/hr/employees/{id}/credentials', 'post', 'addHrCredential'],
+      ['/hr/credentials/{id}/verify', 'post', 'verifyHrCredential'],
+      ['/hr/credentials/{id}/revoke', 'post', 'revokeHrCredential'],
+      ['/hr/credentials/expiring', 'get', 'listHrExpiringCredentials'],
+      ['/hr/employees/{id}/privileges', 'post', 'requestHrPrivilege'],
+      ['/hr/privileges', 'get', 'listHrPrivileges'],
+      ['/hr/privileges/check', 'get', 'checkHrPrivilege'],
+      ['/hr/privileges/{id}/decide', 'post', 'decideHrPrivilege'],
+      ['/hr/privileges/{id}/suspend', 'post', 'suspendHrPrivilege'],
+      ['/hr/privileges/{id}/reinstate', 'post', 'reinstateHrPrivilege'],
+      ['/hr/privileges/{id}/revoke', 'post', 'revokeHrPrivilege'],
+      ['/hr/shifts', 'get', 'listHrShifts'],
+      ['/hr/shifts', 'post', 'createHrShift'],
+      ['/hr/shifts/{id}', 'patch', 'updateHrShift'],
+      ['/hr/roster/requirements', 'get', 'getHrRosterRequirements'],
+      ['/hr/roster/requirements', 'put', 'setHrRosterRequirements'],
+      ['/hr/roster', 'get', 'getHrRoster'],
+      ['/hr/roster', 'put', 'saveHrRoster'],
+      ['/hr/roster/publish', 'post', 'publishHrRoster'],
+      ['/hr/roster/swaps', 'get', 'listHrSwaps'],
+      ['/hr/roster/swaps', 'post', 'requestHrSwap'],
+      ['/hr/roster/swaps/{id}/decide', 'post', 'decideHrSwap'],
+      ['/hr/attendance/punches', 'post', 'addHrPunches'],
+      ['/hr/attendance', 'get', 'getHrAttendance'],
+      ['/hr/employees/{id}/regularisations', 'post', 'addHrRegularisation'],
+      ['/hr/regularisations', 'get', 'listHrRegularisations'],
+      ['/hr/regularisations/{id}/decide', 'post', 'decideHrRegularisation'],
+      ['/hr/leave-types', 'get', 'listHrLeaveTypes'],
+      ['/hr/leave-types', 'post', 'createHrLeaveType'],
+      ['/hr/leave-types/{id}', 'patch', 'updateHrLeaveType'],
+      ['/hr/employees/{id}/leave-balances', 'get', 'getHrLeaveBalances'],
+      ['/hr/employees/{id}/leave-adjustments', 'post', 'adjustHrLeave'],
+      ['/hr/leave/carry-forward', 'post', 'carryForwardHrLeave'],
+      ['/hr/employees/{id}/leave', 'post', 'applyHrLeaveFor'],
+      ['/hr/leave', 'get', 'listHrLeave'],
+      ['/hr/leave/{id}/decide', 'post', 'decideHrLeave'],
+      ['/hr/leave/{id}/cancel', 'post', 'cancelHrLeave'],
+      ['/hr/employees/{id}/exit', 'post', 'startHrExit'],
+      ['/hr/exits', 'get', 'listHrExits'],
+      ['/hr/exits/{id}/clearance/{key}', 'post', 'clearHrExitItem'],
+      ['/hr/exits/{id}/complete', 'post', 'completeHrExit'],
+      ['/hr/exits/{id}/withdraw', 'post', 'withdrawHrExit'],
+      ['/hr/me', 'get', 'getHrMe'],
+      ['/hr/me/attendance', 'get', 'getHrMyAttendance'],
+      ['/hr/me/leave', 'post', 'applyHrLeave'],
+      ['/hr/me/regularisations', 'post', 'requestHrRegularisation'],
+      ['/hr/jobs/daily', 'post', 'runHrDaily'],
+      ['/hr/employees/{id}/documents', 'post', 'uploadHrDocument'],
+      ['/hr/credentials/{id}/file', 'post', 'uploadHrCredentialFile'],
+      ['/hr/attendance/import', 'post', 'importHrPunches'],
+    ];
+    for (const [path, method, operationId] of expected) {
+      expect(doc.paths[path]?.[method]?.operationId, `${method} ${path}`).toBe(operationId);
     }
   });
 });
