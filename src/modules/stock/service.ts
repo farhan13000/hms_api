@@ -61,6 +61,7 @@ const toStore = (r: StoreRow) => ({
   type: r.type,
   isMain: r.isMain,
   wardId: r.wardId,
+  departmentId: r.departmentId,
   hasControlled: r.hasControlled,
   isConsignment: r.isConsignment,
   isActive: r.isActive,
@@ -72,6 +73,8 @@ export type StoreInput = {
   name: string;
   type: Exclude<StockStoreType, 'MAIN'>;
   wardId?: string | null | undefined;
+  /** DEPARTMENT stores (A22): the masters department */
+  departmentId?: string | null | undefined;
   hasControlled: boolean;
   /** OT stores only: vendor-owned (consignment) stock */
   isConsignment?: boolean | undefined;
@@ -114,6 +117,12 @@ export async function getStore(id: string, db: Tx = prisma): Promise<StoreView> 
 /** A new ward floor-stock or satellite store (the main store is seeded). One active store per ward. */
 export async function createStore(input: StoreInput, meta: Meta) {
   const wardId = input.type === 'WARD' ? (input.wardId ?? null) : null;
+  const departmentId = input.type === 'DEPARTMENT' ? (input.departmentId ?? null) : null;
+  if (input.type === 'DEPARTMENT' && !departmentId) {
+    throw unprocessable('VALIDATION_FAILED', 'A department store needs its department.', [
+      { path: 'body.departmentId', message: 'Required for a department store' },
+    ]);
+  }
   if (input.isConsignment && input.type !== 'OT') {
     throw unprocessable('VALIDATION_FAILED', 'Only an OT store can hold consignment stock.', [
       { path: 'body.isConsignment', message: 'OT stores only' },
@@ -135,6 +144,7 @@ export async function createStore(input: StoreInput, meta: Meta) {
           name: input.name.trim(),
           type: input.type,
           wardId,
+          departmentId,
           hasControlled: input.hasControlled,
           isConsignment: input.isConsignment ?? false,
         },

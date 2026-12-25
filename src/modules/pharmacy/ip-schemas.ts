@@ -36,7 +36,7 @@ export const OrderParams = z.object({ orderId: Uuid });
 export const AdmissionParams = z.object({ admissionId: Uuid });
 
 // ---- stores and par levels --------------------------------------------------------------------------------------
-export const StoreType = z.enum(['MAIN', 'IP', 'WARD', 'OT', 'ICU', 'ER']);
+export const StoreType = z.enum(['MAIN', 'IP', 'WARD', 'OT', 'ICU', 'ER', 'DEPARTMENT']);
 export const Store = registry.register(
   'PharmacyStore',
   z.object({
