@@ -4,6 +4,7 @@
 // - the CASH payer type that bills default to (A07)
 // - the main medical store (A08)
 // - the CORPORATE payer type and the daily bed / nursing services of inpatient billing (A14)
+// - the default HR shifts and leave types (A23)
 // Demo masters (departments, doctors, rate list) are separate: pnpm db:seed:demo (dev only).
 import { env } from '../src/config/env.js';
 import { prisma } from '../src/lib/prisma.js';
@@ -11,6 +12,7 @@ import { seedAuth } from '../src/modules/auth/seed.js';
 import { ensureSchemes } from '../src/modules/billing/insurance-seed.js';
 import { ensureCashPayerType, ensureInpatientBillingMasters } from '../src/modules/masters/seed.js';
 import { ensureDefaultSeries } from '../src/modules/numbering/service.js';
+import { ensureHrDefaults } from '../src/modules/hr/seed.js';
 import { ensureMainStore } from '../src/modules/stock/service.js';
 
 const { adminCreated } = await seedAuth(prisma, {
@@ -36,4 +38,6 @@ const schemes = await prisma.$transaction((tx) => ensureSchemes(tx));
 console.log(
   `seed: government schemes ${schemes.length ? `created (${schemes.join(', ')})` : 'already there'}`,
 );
+const hr = await prisma.$transaction((tx) => ensureHrDefaults(tx));
+console.log(`seed: HR shifts and leave types ${hr.length ? `created (${hr.join(', ')})` : 'already there'}`);
 await prisma.$disconnect();

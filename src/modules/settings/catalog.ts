@@ -294,7 +294,8 @@ export const SETTINGS = {
         { key: 'perinealCare', label: 'Catheter and perineal care done' },
       ],
     },
-    description: 'ICU care bundle items (spec BR-16); a bundle is compliant when every item is done or not applicable',
+    description:
+      'ICU care bundle items (spec BR-16); a bundle is compliant when every item is done or not applicable',
   }),
   'icu.goalItems': define({
     schema: z.array(ItemDef).min(1).max(30),
@@ -320,7 +321,8 @@ export const SETTINGS = {
       { key: 'neuroStable', label: 'Neurologically stable' },
       { key: 'receivingAccepted', label: 'Receiving ward told and ready' },
     ],
-    description: 'Criteria checklist for a step-down / transfer out of the ICU (spec BR-17, TRANSFER_CRITERIA)',
+    description:
+      'Criteria checklist for a step-down / transfer out of the ICU (spec BR-17, TRANSFER_CRITERIA)',
   }),
   'icu.sofaLabCodes': define({
     schema: z.object({
@@ -657,7 +659,8 @@ export const SETTINGS = {
   'procurement.grnExcessPct': define({
     schema: BasisPoints,
     default: 0,
-    description: 'GRN: accepted quantity may pass the PO balance by this much (basis points of the line, 0 = none)',
+    description:
+      'GRN: accepted quantity may pass the PO balance by this much (basis points of the line, 0 = none)',
   }),
   'procurement.financeMobiles': define({
     schema: z.array(z.string().regex(/^[6-9]\d{9}$/)).max(20),
@@ -667,7 +670,8 @@ export const SETTINGS = {
   'procurement.materialsMobiles': define({
     schema: z.array(z.string().regex(/^[6-9]\d{9}$/)).max(20),
     default: [],
-    description: 'Materials Manager / purchase phones told about urgent reorder PRs (V items below safety stock)',
+    description:
+      'Materials Manager / purchase phones told about urgent reorder PRs (V items below safety stock)',
   }),
   'assets.biomedMobiles': define({
     schema: z.array(z.string().regex(/^[6-9]\d{9}$/)).max(20),
@@ -683,6 +687,63 @@ export const SETTINGS = {
     default: { P1: 30, P2: 120, P3: 480 },
     description:
       'Breakdown response targets by priority (a CRITICAL device is P1, HIGH P2, NORMAL P3; spec BR-18)',
+  }),
+  // ---- HR core (A23, spec M10) ----
+  'hr.roster': define({
+    schema: z.object({
+      minRestHours: z.number().int().min(0).max(24),
+      maxWeeklyHours: z.number().int().min(8).max(96),
+      maxConsecutiveNights: z.number().int().min(1).max(14),
+      weeklyOffRequired: z.boolean(),
+    }),
+    default: { minRestHours: 12, maxWeeklyHours: 48, maxConsecutiveNights: 4, weeklyOffRequired: true },
+    description:
+      'Roster rules (spec BR-06): rest between shifts (a night followed by a morning breaks it), hours in a Monday-Sunday week, nights in a row, one off day a week. A publish that breaks one needs an override reason',
+  }),
+  'hr.credentialReminderDays': define({
+    schema: z.array(z.number().int().min(1).max(365)).min(1).max(5),
+    default: [90, 30, 7],
+    description:
+      'Days before a registration / certificate expires when the person and HR are reminded; inside the first window it shows as EXPIRING',
+  }),
+  'hr.onboardingChecklist': define({
+    schema: z.array(ItemDef.extend({ mandatory: z.boolean() })).max(30),
+    default: [
+      { key: 'offerSigned', label: 'Offer letter signed', mandatory: true },
+      { key: 'idProof', label: 'ID and address proof seen', mandatory: true },
+      { key: 'medical', label: 'Pre-employment medical / vaccination', mandatory: true },
+      { key: 'bank', label: 'Bank details collected', mandatory: true },
+      { key: 'policyAck', label: 'HR policies acknowledged', mandatory: false },
+    ],
+    description:
+      'Joining checklist copied to every new employee; joining is refused while a mandatory line is open (ONBOARDING_INCOMPLETE)',
+  }),
+  'hr.exitClearance': define({
+    schema: z.array(ItemDef).max(20),
+    default: [
+      { key: 'department', label: 'Department handover' },
+      { key: 'it', label: 'IT: accounts and devices' },
+      { key: 'stores', label: 'Stores / assets returned' },
+      { key: 'library', label: 'ID card and uniform returned' },
+      { key: 'accounts', label: 'Accounts: advances and dues' },
+    ],
+    description:
+      'Exit clearance checklist; full and final settlement waits for every line (spec BR-20, payroll A24)',
+  }),
+  'hr.attendance': define({
+    schema: z.object({
+      graceMinutes: z.number().int().min(0).max(120),
+      halfDayMinutes: z.number().int().min(60).max(600),
+      overtimeAfterMinutes: z.number().int().min(0).max(240),
+    }),
+    default: { graceMinutes: 10, halfDayMinutes: 240, overtimeAfterMinutes: 30 },
+    description:
+      'Attendance from punches: late / early beyond grace minutes, worked less than halfDayMinutes of a shift = HALF_DAY, overtime counted only beyond overtimeAfterMinutes',
+  }),
+  'hr.mobiles': define({
+    schema: z.array(z.string().regex(/^[6-9]\d{9}$/)).max(20),
+    default: [],
+    description: 'HR phones told about expiring / expired registrations and automatic privilege suspensions',
   }),
 } as const;
 

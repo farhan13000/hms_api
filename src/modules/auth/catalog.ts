@@ -231,11 +231,17 @@ export const PERMISSIONS = [
     ticket: 'Report an equipment breakdown',
     condemn: 'Approve condemnation and disposal',
   }),
+  // HR core (A23, spec M10). Everyone linked to an employee also reads their own record through /hr/me (no permission).
   ...P('hr', {
     view: 'View staff records',
-    'employee.manage': 'Manage employees',
-    'attendance.manage': 'Manage attendance',
+    'employee.manage': 'Manage employees: create, onboarding, join, transfer, suspend',
+    'credential.manage': 'Record and verify registrations / certificates',
+    'privilege.approve': 'Grant, suspend or revoke clinical privileges (committee + MS, spec BR-04)',
+    'roster.manage': 'Draft the duty roster and approve swaps',
+    'roster.approve': 'Publish a roster that breaks a rule (override with a reason, spec BR-06)',
+    'attendance.manage': 'Import punches and decide regularisation requests',
     'leave.approve': 'Approve leave',
+    'exit.manage': 'Start and complete exits (disables the sign-in)',
   }),
   ...P('payroll', { view: 'View payroll', run: 'Run payroll', approve: 'Approve payroll' }),
   ...P('reports', {
@@ -357,6 +363,8 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<Exclude<RoleCode, 'ADMIN'>, string
   // passes, clearances and the discharge itself (A11)
   WARD_SISTER: [
     ...NURSE,
+    'hr.roster.manage',
+    'hr.leave.approve',
     'ipd.admit',
     'ipd.transfer',
     'ipd.transfer.accept',
@@ -492,7 +500,16 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<Exclude<RoleCode, 'ADMIN'>, string
     'icu.view',
     'code.*',
   ],
-  HR_EXECUTIVE: ['hr.*'],
+  // privileges are granted by the committee + medical superintendent (MANAGEMENT), not HR (spec BR-04)
+  HR_EXECUTIVE: [
+    'hr.view',
+    'hr.employee.manage',
+    'hr.credential.manage',
+    'hr.roster.manage',
+    'hr.attendance.manage',
+    'hr.leave.approve',
+    'hr.exit.manage',
+  ],
   PAYROLL_OFFICER: ['hr.view', 'payroll.view', 'payroll.run'],
   // condemnation is proposed by biomed and approved by management (spec BR-19)
   BIOMEDICAL_ENGINEER: [
@@ -548,6 +565,9 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<Exclude<RoleCode, 'ADMIN'>, string
     'procurement.reports',
     'assets.view',
     'assets.condemn',
+    'hr.view',
+    'hr.privilege.approve',
+    'hr.roster.approve',
   ],
   // emr.death.approve: the head of department approves a death certificate written by a doctor of the unit (A12)
   HOD: [
@@ -557,6 +577,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<Exclude<RoleCode, 'ADMIN'>, string
     'reports.view',
     'reports.clinical',
     'hr.leave.approve',
+    'hr.roster.manage',
     'procurement.view',
     'procurement.indent.create',
     'procurement.indent.approve',

@@ -42,6 +42,8 @@ export const DOC_TYPES = {
   MATERIAL_ISSUE: { prefix: 'ISS', label: 'Materials issue to a department store', padding: 6, shortFy: false },
   ASSET_TAG: { prefix: 'AST', label: 'Asset tag (QR label)', padding: 5, shortFy: true },
   MAINT_TICKET: { prefix: 'TKT', label: 'Maintenance ticket (breakdown / PPM)', padding: 5, shortFy: true },
+  // HR (A23, spec M10 emp_no; in the shared PREFIX/FY/NUMBER shape, so a number is never reused)
+  EMPLOYEE: { prefix: 'EMP', label: 'Employee number', padding: 5, shortFy: true },
 } as const;
 export type DocType = keyof typeof DOC_TYPES;
 export const DOC_TYPE_KEYS = Object.keys(DOC_TYPES) as [DocType, ...DocType[]];

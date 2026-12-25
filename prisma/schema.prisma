@@ -5399,3 +5399,461 @@ model AssetsDowntime {
   @@index([assetId, from])
   @@map("assets_downtimes")
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// HR core (A23, spec M10): employees (joining creates the sign-in account), credentials and clinical privileges,
+// shifts and the roster with rule checks, punches and regularisation, leave, exit. Payroll is A24.
+// Leave quantities are whole HALF-days (2 = one day) so no floats are stored.
+// ---------------------------------------------------------------------------------------------------------------
+
+enum HrCategory {
+  DOCTOR
+  NURSE
+  PARAMEDICAL
+  ADMIN
+  SUPPORT
+  CONTRACT
+  CONSULTANT
+}
+
+enum HrEmployeeStatus {
+  /// created, onboarding checklist open, no sign-in yet
+  OFFERED
+  PROBATION
+  CONFIRMED
+  /// resignation / termination accepted, serving notice
+  NOTICE
+  EXITED
+  SUSPENDED
+  ABSCONDED
+}
+
+/// One staff member: EMP/26-27/00001 (never reused). PAN, bank account and the Aadhaar last 4 are shown masked.
+model HrEmployee {
+  id            String           @id @default(uuid(7)) @db.Uuid
+  empNo         String           @unique @map("emp_no")
+  name          String
+  dob           DateTime?        @db.Date
+  gender        String?
+  mobile        String
+  email         String?
+  address       String?
+  category      HrCategory
+  status        HrEmployeeStatus @default(OFFERED)
+  departmentId  String?          @map("department_id") @db.Uuid
+  designation   String
+  grade         String?
+  /// IAM roles the sign-in account gets at joining (and keeps in step on role changes)
+  roles         String[]
+  joinDate      DateTime         @map("join_date") @db.Date
+  confirmedOn   DateTime?        @map("confirmed_on") @db.Date
+  pan           String?
+  /// Aadhaar itself is never stored (hms-api rule), only the last 4 digits
+  aadhaarLast4  String?          @map("aadhaar_last4")
+  uan           String?
+  esicNo        String?          @map("esic_no")
+  bankName      String?          @map("bank_name")
+  bankAccount   String?          @map("bank_account")
+  bankIfsc      String?          @map("bank_ifsc")
+  bankVerified  Boolean          @default(false) @map("bank_verified")
+  /// the sign-in account (auth_users.id), from joining
+  userId        String?          @unique @map("user_id") @db.Uuid
+  /// the doctor master row (masters_doctors.id) for a doctor / consultant
+  doctorId      String?          @unique @map("doctor_id") @db.Uuid
+  suspendReason String?          @map("suspend_reason")
+  exitedOn      DateTime?        @map("exited_on") @db.Date
+  createdById   String           @map("created_by_id") @db.Uuid
+  createdAt     DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  events          HrEmployeeEvent[]
+  onboarding      HrOnboardingItem[]
+  documents       HrDocument[]
+  credentials     HrCredential[]
+  privileges      HrPrivilege[]
+  roster          HrRosterEntry[]
+  punches         HrPunch[]
+  regularisations HrRegularisation[]
+  leaveBalances   HrLeaveBalance[]
+  leaveRequests   HrLeaveRequest[]
+  exit            HrExit?
+
+  @@index([status])
+  @@index([departmentId])
+  @@index([name])
+  @@map("hr_employees")
+}
+
+/// Employment history: JOIN, CONFIRM, TRANSFER, PROMOTION, ROLES, SUSPEND, REINSTATE, EXIT (append-only).
+model HrEmployeeEvent {
+  id          String     @id @default(uuid(7)) @db.Uuid
+  employeeId  String     @map("employee_id") @db.Uuid
+  employee    HrEmployee @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  event       String
+  effectiveOn DateTime   @map("effective_on") @db.Date
+  before      Json?
+  after       Json?
+  note        String?
+  byId        String     @map("by_id") @db.Uuid
+  at          DateTime   @default(now()) @db.Timestamptz(3)
+
+  @@index([employeeId, at])
+  @@map("hr_employee_events")
+}
+
+/// Joining checklist line (copied from the setting hr.onboardingChecklist when the employee is created).
+model HrOnboardingItem {
+  id         String     @id @default(uuid(7)) @db.Uuid
+  employeeId String     @map("employee_id") @db.Uuid
+  employee   HrEmployee @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  key        String
+  label      String
+  mandatory  Boolean    @default(true)
+  doneAt     DateTime?  @map("done_at") @db.Timestamptz(3)
+  doneById   String?    @map("done_by_id") @db.Uuid
+  note       String?
+
+  @@unique([employeeId, key])
+  @@map("hr_onboarding_items")
+}
+
+/// An uploaded staff document (offer letter, ID proof, certificate copy) in lib/storage.
+model HrDocument {
+  id          String     @id @default(uuid(7)) @db.Uuid
+  employeeId  String     @map("employee_id") @db.Uuid
+  employee    HrEmployee @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  kind        String
+  label       String
+  fileKey     String     @map("file_key")
+  contentType String     @map("content_type")
+  byId        String     @map("by_id") @db.Uuid
+  createdAt   DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([employeeId])
+  @@map("hr_documents")
+}
+
+enum HrCredentialType {
+  COUNCIL_REG
+  DEGREE
+  BLS
+  ACLS
+  PALS
+  INDEMNITY
+  OTHER
+}
+
+enum HrCredentialStatus {
+  SUBMITTED
+  VERIFIED
+  REVOKED
+}
+
+/// A registration / certificate. ACTIVE, EXPIRING and EXPIRED are worked out from validTill on read; a renewal is a
+/// new row. hardStop: when it lapses the person's clinical privileges are suspended (council registration).
+model HrCredential {
+  id           String             @id @default(uuid(7)) @db.Uuid
+  employeeId   String             @map("employee_id") @db.Uuid
+  employee     HrEmployee         @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  type         HrCredentialType
+  number       String
+  issuingBody  String             @map("issuing_body")
+  validFrom    DateTime?          @map("valid_from") @db.Date
+  validTill    DateTime?          @map("valid_till") @db.Date
+  hardStop     Boolean            @default(false) @map("hard_stop")
+  status       HrCredentialStatus @default(SUBMITTED)
+  verifyMethod String?            @map("verify_method")
+  verifiedById String?            @map("verified_by_id") @db.Uuid
+  verifiedAt   DateTime?          @map("verified_at") @db.Timestamptz(3)
+  revokeReason String?            @map("revoke_reason")
+  fileKey      String?            @map("file_key")
+  /// last expiry reminder sent (days before validTill), so the daily job sends each once
+  remindedDays Int?               @map("reminded_days")
+  createdById  String             @map("created_by_id") @db.Uuid
+  createdAt    DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([employeeId, type])
+  @@index([validTill])
+  @@map("hr_credentials")
+}
+
+enum HrPrivilegeLevel {
+  INDEPENDENT
+  SUPERVISED
+}
+
+enum HrPrivilegeStatus {
+  REQUESTED
+  ACTIVE
+  SUSPENDED
+  REVOKED
+  REJECTED
+}
+
+/// A clinical privilege (PRESCRIBE, NDPS, PROC_LAP_CHOLE...) granted by the committee + MS with a review date.
+model HrPrivilege {
+  id            String            @id @default(uuid(7)) @db.Uuid
+  employeeId    String            @map("employee_id") @db.Uuid
+  employee      HrEmployee        @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  code          String
+  level         HrPrivilegeLevel
+  status        HrPrivilegeStatus @default(REQUESTED)
+  reviewDue     DateTime?         @map("review_due") @db.Date
+  note          String?
+  requestedById String            @map("requested_by_id") @db.Uuid
+  decidedById   String?           @map("decided_by_id") @db.Uuid
+  decidedAt     DateTime?         @map("decided_at") @db.Timestamptz(3)
+  decisionNote  String?           @map("decision_note")
+  /// set when suspended: CREDENTIAL_EXPIRED (automatic), EMPLOYEE_SUSPENDED, EXIT or a person's reason
+  suspendReason String?           @map("suspend_reason")
+  suspendedAt   DateTime?         @map("suspended_at") @db.Timestamptz(3)
+  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([employeeId, code])
+  @@index([status])
+  @@map("hr_privileges")
+}
+
+/// Shift master: M 08-14, E 14-20, N 20-08 (end before start = ends next day), G general, OFF.
+model HrShift {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  code        String   @unique
+  name        String
+  /// minutes from midnight (IST); OFF has 0 / 0
+  startMinute Int      @map("start_minute")
+  endMinute   Int      @map("end_minute")
+  isNight     Boolean  @default(false) @map("is_night")
+  isOff       Boolean  @default(false) @map("is_off")
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("hr_shifts")
+}
+
+/// Minimum staff per department per shift (coverage rule), optionally of one category (e.g. NURSE).
+model HrRosterRequirement {
+  id           String      @id @default(uuid(7)) @db.Uuid
+  departmentId String      @map("department_id") @db.Uuid
+  shiftCode    String      @map("shift_code")
+  category     HrCategory?
+  minStaff     Int         @map("min_staff")
+  updatedAt    DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([departmentId, shiftCode, category])
+  @@map("hr_roster_requirements")
+}
+
+/// One person's shift on one day. A saved change is a draft until the period is published.
+model HrRosterEntry {
+  id           String     @id @default(uuid(7)) @db.Uuid
+  departmentId String     @map("department_id") @db.Uuid
+  employeeId   String     @map("employee_id") @db.Uuid
+  employee     HrEmployee @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  date         DateTime   @db.Date
+  shiftCode    String     @map("shift_code")
+  published    Boolean    @default(false)
+  /// a published day changed afterwards (or swapped) carries the reason
+  changeReason String?    @map("change_reason")
+  updatedById  String     @map("updated_by_id") @db.Uuid
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([employeeId, date])
+  @@index([departmentId, date])
+  @@map("hr_roster_entries")
+}
+
+/// A roster publish: the period, the rule violations seen and the override reason (spec BR-06 / BR-07).
+model HrRosterPublish {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  departmentId   String   @map("department_id") @db.Uuid
+  from           DateTime @db.Date
+  to             DateTime @db.Date
+  violations     Json
+  overrideReason String?  @map("override_reason")
+  byId           String   @map("by_id") @db.Uuid
+  at             DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([departmentId, from])
+  @@map("hr_roster_publishes")
+}
+
+enum HrRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+/// Two people exchange their shifts on two days (same department, same category and grade, spec TC-08).
+model HrRosterSwap {
+  id            String          @id @default(uuid(7)) @db.Uuid
+  entryAId      String          @map("entry_a_id") @db.Uuid
+  entryBId      String          @map("entry_b_id") @db.Uuid
+  reason        String
+  status        HrRequestStatus @default(PENDING)
+  requestedById String          @map("requested_by_id") @db.Uuid
+  decidedById   String?         @map("decided_by_id") @db.Uuid
+  decidedAt     DateTime?       @map("decided_at") @db.Timestamptz(3)
+  decisionNote  String?         @map("decision_note")
+  createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([status])
+  @@map("hr_roster_swaps")
+}
+
+/// A biometric / manual punch. Never deleted or edited (BR-08): corrections come as regularisation punches.
+model HrPunch {
+  id               String     @id @default(uuid(7)) @db.Uuid
+  employeeId       String     @map("employee_id") @db.Uuid
+  employee         HrEmployee @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  at               DateTime   @db.Timestamptz(3)
+  /// DEVICE, CSV, MANUAL, REGULARISATION
+  source           String
+  deviceId         String?    @map("device_id")
+  regularisationId String?    @map("regularisation_id") @db.Uuid
+  byId             String     @map("by_id") @db.Uuid
+  createdAt        DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([employeeId, at])
+  @@index([at])
+  @@map("hr_punches")
+}
+
+/// A missed punch / on-duty request for one day; approval adds the punches.
+model HrRegularisation {
+  id            String          @id @default(uuid(7)) @db.Uuid
+  employeeId    String          @map("employee_id") @db.Uuid
+  employee      HrEmployee      @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  date          DateTime        @db.Date
+  inAt          DateTime?       @map("in_at") @db.Timestamptz(3)
+  outAt         DateTime?       @map("out_at") @db.Timestamptz(3)
+  reason        String
+  status        HrRequestStatus @default(PENDING)
+  requestedById String          @map("requested_by_id") @db.Uuid
+  decidedById   String?         @map("decided_by_id") @db.Uuid
+  decidedAt     DateTime?       @map("decided_at") @db.Timestamptz(3)
+  decisionNote  String?         @map("decision_note")
+  createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([employeeId, date])
+  @@index([status])
+  @@map("hr_regularisations")
+}
+
+enum HrAccrual {
+  /// quota / 12 credited at the start of every month
+  MONTHLY
+  /// whole quota on 1 January
+  YEARLY
+  /// credited by HR only (comp-off) or unlimited unpaid (LOP)
+  NONE
+}
+
+/// CL / SL / EL / ML / CO / LOP. Quotas in half-days.
+model HrLeaveType {
+  id               String    @id @default(uuid(7)) @db.Uuid
+  code             String    @unique
+  name             String
+  paid             Boolean   @default(true)
+  accrual          HrAccrual
+  /// half-days a year (24 = 12 days)
+  annualHalfDays   Int       @map("annual_half_days")
+  /// half-days carried into the next year at most (0 = lapses)
+  carryMaxHalfDays Int       @default(0) @map("carry_max_half_days")
+  /// LOP: may be taken without a balance
+  unlimited        Boolean   @default(false)
+  noticeDays       Int       @default(0) @map("notice_days")
+  isActive         Boolean   @default(true) @map("is_active")
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  balances HrLeaveBalance[]
+  requests HrLeaveRequest[]
+
+  @@map("hr_leave_types")
+}
+
+/// The carried-in opening and HR adjustments (comp-off credit, corrections) of one type for one calendar year.
+/// Accrued, used and pending are worked out from the type and the requests.
+model HrLeaveBalance {
+  id               String      @id @default(uuid(7)) @db.Uuid
+  employeeId       String      @map("employee_id") @db.Uuid
+  employee         HrEmployee  @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  leaveTypeId      String      @map("leave_type_id") @db.Uuid
+  leaveType        HrLeaveType @relation(fields: [leaveTypeId], references: [id], onDelete: Restrict)
+  year             Int
+  openingHalfDays  Int         @default(0) @map("opening_half_days")
+  adjustedHalfDays Int         @default(0) @map("adjusted_half_days")
+  updatedAt        DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([employeeId, leaveTypeId, year])
+  @@map("hr_leave_balances")
+}
+
+model HrLeaveRequest {
+  id           String          @id @default(uuid(7)) @db.Uuid
+  employeeId   String          @map("employee_id") @db.Uuid
+  employee     HrEmployee      @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  leaveTypeId  String          @map("leave_type_id") @db.Uuid
+  leaveType    HrLeaveType     @relation(fields: [leaveTypeId], references: [id], onDelete: Restrict)
+  from         DateTime        @db.Date
+  to           DateTime        @db.Date
+  /// a one-day request for half a day
+  halfDay      Boolean         @default(false) @map("half_day")
+  halfDays     Int             @map("half_days")
+  reason       String
+  status       HrRequestStatus @default(PENDING)
+  appliedById  String          @map("applied_by_id") @db.Uuid
+  decidedById  String?         @map("decided_by_id") @db.Uuid
+  decidedAt    DateTime?       @map("decided_at") @db.Timestamptz(3)
+  decisionNote String?         @map("decision_note")
+  createdAt    DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([employeeId, from])
+  @@index([status])
+  @@map("hr_leave_requests")
+}
+
+enum HrExitType {
+  RESIGNATION
+  TERMINATION
+  RETIREMENT
+  ABSCONDING
+  DEATH
+  CONTRACT_END
+}
+
+enum HrExitStatus {
+  INITIATED
+  COMPLETED
+  WITHDRAWN
+}
+
+/// Exit: notice, last working day and the clearance checklist; completion disables the sign-in (BR-05, TC-19).
+model HrExit {
+  id             String           @id @default(uuid(7)) @db.Uuid
+  employeeId     String           @unique @map("employee_id") @db.Uuid
+  employee       HrEmployee       @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  type           HrExitType
+  noticeDate     DateTime         @map("notice_date") @db.Date
+  lastWorkingDay DateTime         @map("last_working_day") @db.Date
+  reason         String
+  status         HrExitStatus     @default(INITIATED)
+  /// [{ key, label, clearedById, clearedAt, note }] from the setting hr.exitClearance
+  clearance      Json
+  /// the status before the exit started (a withdrawal goes back to it)
+  priorStatus    HrEmployeeStatus @map("prior_status")
+  initiatedById  String           @map("initiated_by_id") @db.Uuid
+  completedById  String?          @map("completed_by_id") @db.Uuid
+  completedAt    DateTime?        @map("completed_at") @db.Timestamptz(3)
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([status, lastWorkingDay])
+  @@map("hr_exits")
+}
